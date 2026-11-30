@@ -209,9 +209,10 @@ smoke() {
 
 # ---------- Stufe 9: Protokoll ----------
 # Jeder Prod-Deploy setzt einen Git-Tag. Fehlt er, läuft der Deploy trotzdem.
+# TAG_PRAEFIX setzt conf_laden des Profils, Standard deploy/production.
 protokoll() {
   [ "$UMGEBUNG" = production ] || return 0
-  local tag="deploy/production/$ID"
+  local tag="${TAG_PRAEFIX:-deploy/production}/$ID"
   local -a ident=()
   if [ -z "$(git -C "$REPO" config user.email || true)" ]; then
     ident=(-c user.name=standout-deploy -c user.email=deploy@standout.invalid)

@@ -14,6 +14,9 @@ conf_laden() {
   # shellcheck source=/dev/null
   . "$CONF"
   umgebung_setzen "$ARG_UMGEBUNG"
+  # Mit einer eigenen Konfiguration je Image nennt der Prod-Tag das Image.
+  TAG_PRAEFIX=deploy/production
+  [ "$CONF_EIGEN" = 0 ] || TAG_PRAEFIX="deploy/production/$NAME"
   LAUF_ID="$(date -u +%Y%m%d%H%M%S)-$$"
   WERKZEUG="$STATE/lauf/$LAUF_ID"
   local n_ziel="${PRAEFIX}_ZIEL" n_url="${PRAEFIX}_URL"
