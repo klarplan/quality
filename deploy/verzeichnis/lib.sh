@@ -63,6 +63,30 @@ conf_laden() {
   ZIEL="${!n_ziel}"
   URL="${!n_url}"
   QUALITY="${QUALITY:-$QUALITY_ROOT/bin/quality}"
+  quelle_normalisieren
+}
+
+# quelle_normalisieren — QUELLE ohne ./ am Anfang und / am Ende. Leer heisst
+# Repo-Root. Ein absoluter Pfad oder ein Segment .. bricht ab.
+quelle_normalisieren() {
+  QUELLE="${QUELLE:-}"
+  while [ "${QUELLE#./}" != "$QUELLE" ]; do QUELLE="${QUELLE#./}"; done
+  while [ "${QUELLE%/}" != "$QUELLE" ]; do QUELLE="${QUELLE%/}"; done
+  [ "$QUELLE" = . ] && QUELLE=""
+  # "/$QUELLE/" beginnt mit // genau dann, wenn QUELLE absolut ist.
+  case "/$QUELLE/" in
+    //?* | */../*) die "QUELLE muss ein Pfad relativ zum Repo sein, ohne .. : $QUELLE" ;;
+  esac
+}
+
+# quelle_pruefen — QUELLE muss im geprüften Commit ein Verzeichnis sein.
+quelle_pruefen() {
+  [ -n "$QUELLE" ] || return 0
+  local typ
+  typ="$(git -C "$REPO" cat-file -t "$COMMIT:$QUELLE" 2>/dev/null)" ||
+    die "QUELLE $QUELLE fehlt in Commit ${COMMIT:0:7}"
+  [ "$typ" = tree ] || die "QUELLE $QUELLE ist kein Verzeichnis in Commit ${COMMIT:0:7}"
+  ok "Release-Wurzel: $QUELLE/"
 }
 
 # ---------- Notweg ----------
@@ -142,6 +166,7 @@ preflight_lokal() {
   else
     ok "Quelle: main == origin/main ($COMMIT)"
   fi
+  quelle_pruefen
 }
 
 # ---------- Stufe 2: Gate ----------
@@ -157,13 +182,16 @@ gate() {
 
 # ---------- Stufe 3: Build ----------
 # Ausgeliefert wird git archive des geprüften Commits, nie der Arbeitsbaum.
+# Mit QUELLE exportiert git archive nur diesen Unterbaum. Er ist die Wurzel des Release.
 build() {
   step "Build $ID"
   EXPORT="$(mktemp -d)"
   # mktemp -d legt 0700 an. rsync -p überträgt den Modus auf releases/<id>.
   # Mit 0700 durchquert der Webserver die Instanz nicht und liefert 404.
   chmod 755 "$EXPORT" || die "chmod auf den Export fehlgeschlagen"
-  git -C "$REPO" archive --format=tar "$COMMIT" | tar -x -C "$EXPORT" || die "git archive fehlgeschlagen"
+  local baum="$COMMIT"
+  [ -z "$QUELLE" ] || baum="$COMMIT:$QUELLE"
+  git -C "$REPO" archive --format=tar "$baum" | tar -x -C "$EXPORT" || die "git archive fehlgeschlagen"
   if [ -n "${BUILD_LOKAL:-}" ]; then
     log "BUILD_LOKAL: $BUILD_LOKAL"
     (cd "$EXPORT" && bash -euo pipefail -c "$BUILD_LOKAL") || die "BUILD_LOKAL fehlgeschlagen"
