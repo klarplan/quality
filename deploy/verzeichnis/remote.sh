@@ -5,7 +5,9 @@
 # deploy.sh lädt dieselbe Datei auch per source. Dann definiert sie nur Funktionen.
 #
 # Befehle:
-#   preflight          Werkzeuge, Platz und Zustand prüfen. Ändert nichts.
+#   preflight [--zustand-freigeben]   Werkzeuge, Platz und Zustand prüfen.
+#   sperren <lauf>     Sperre .deploy/lock nehmen. Ein zweiter Lauf bricht ab.
+#   freigeben          Sperre lösen.
 #   vorbereiten <id>   releases/, shared/, backups/ anlegen; id darf nicht existieren.
 #   live_vorhanden     Exit 0, wenn eine laufende Instanz existiert.
 #   stage <id>         SHARED_PATHS verlinken, COPY_PATHS kopieren, BUILD_ZIEL ausführen.
@@ -165,6 +167,44 @@ geschuetzt() {
   return "$rc"
 }
 
+# ---------- Zustand und Sperre ----------
+# Eine Sperre gilt als verwaist, wenn sie älter als SPERRE_MAX Sekunden ist.
+SPERRE_MAX=7200
+
+# zustand_pruefen <streng|lax|rollback> — liest .deploy/umschalten.
+# Fehlt nach einem Abbruch LIVE (mv), stellt die Funktion das alte Release wieder her.
+# streng: ein anderer offener Zustand bricht ab. lax: nur eine Warnung.
+# rollback: der Rollback räumt den Zustand selbst auf.
+zustand_pruefen() {
+  local modus="$1" datei="$STATE/umschalten" neu alt
+  [ -f "$datei" ] || return 0
+  neu="$(sed -n 's/^neu=//p' "$datei")"
+  alt="$(sed -n 's/^alt=//p' "$datei")"
+  if [ "$UMSCHALTEN" = mv ] && [ ! -e "$LIVE" ]; then
+    if [ -n "$alt" ] && [ -d "$RELEASES/$alt" ]; then
+      mv "$RELEASES/$alt" "$LIVE"
+      rm -f "$datei"
+      warn "halber Tausch repariert: $alt läuft wieder in $LIVE ($neu blieb im Stage)"
+      return 0
+    fi
+    if [ -z "$alt" ]; then
+      rm -f "$datei"
+      warn "abgebrochener erster Deploy ($neu): es lief noch keine Instanz. Zustand entfernt."
+      return 0
+    fi
+    die "LIVE $LIVE fehlt, und releases/$alt fehlt auch. Bitte von Hand prüfen."
+  fi
+  case "$modus" in
+    lax)
+      warn "offener Zustand: Das Umschalten auf $neu wurde nicht abgeschlossen (vorher: ${alt:-nichts})"
+      ;;
+    rollback) ;;
+    *)
+      die "Ein früherer Lauf hat das Umschalten auf $neu nicht abgeschlossen (vorher: ${alt:-nichts}). Prüfe mit status. Zurück mit: bin/deploy rollback $UMGEBUNG ${alt:-<id>}. Nach der Prüfung geht ein neuer Deploy mit DEPLOY_ZUSTAND_FREIGEBEN=1."
+      ;;
+  esac
+}
+
 # ==================================================================================
 # Befehle auf dem Ziel
 
@@ -183,9 +223,33 @@ cmd_preflight() {
     fs_basis="$(df -P "$BASIS" | awk 'NR==2{print $1}')"
     [ "$fs_live" = "$fs_basis" ] || die "LIVE und BASIS liegen auf verschiedenen Dateisystemen. mv wäre kein Tausch."
   fi
+  if [ "${1:-}" = --zustand-freigeben ] && [ -f "$STATE/umschalten" ]; then
+    warn "offener Zustand freigegeben (DEPLOY_ZUSTAND_FREIGEBEN): $(tr '\n' ' ' <"$STATE/umschalten")"
+    zustand_pruefen lax
+    rm -f "$STATE/umschalten"
+  else
+    zustand_pruefen streng
+  fi
   log "Preflight Ziel OK"
 }
 
+
+cmd_sperren() {
+  local lauf="${1:-}" seit jetzt
+  mkdir -p "$STATE"
+  if ! mkdir "$STATE/lock" 2>/dev/null; then
+    seit="$(sed -n 's/^seit=//p' "$STATE/lock/info" 2>/dev/null || true)"
+    jetzt="$(date +%s)"
+    if [ -n "$seit" ] && [ $((jetzt - seit)) -gt "$SPERRE_MAX" ]; then
+      warn "verwaiste Sperre von $(sed -n 's/^lauf=//p' "$STATE/lock/info") übernommen"
+    else
+      die "Sperre $STATE/lock: Ein anderer Lauf ist aktiv ($(sed -n 's/^lauf=//p' "$STATE/lock/info" 2>/dev/null || echo unbekannt)). Nach $((SPERRE_MAX / 3600)) Stunden gilt sie als verwaist."
+    fi
+  fi
+  printf 'seit=%s\nlauf=%s\n' "$(date +%s)" "$lauf" >"$STATE/lock/info"
+}
+
+cmd_freigeben() { rm -rf "$STATE/lock"; }
 
 cmd_vorbereiten() {
   local id="$1"
@@ -350,6 +414,7 @@ rollback_kern() {
 
 cmd_rollback() {
   local id="${1:-}" with_db=0 dump=""
+  zustand_pruefen rollback
   [ "${2:-}" = --with-db ] && with_db=1
   [ -n "$id" ] || id="$(cmd_vorher)"
   [ -n "$id" ] || die "kein voriges Release für den Rollback"
@@ -365,6 +430,7 @@ cmd_rollback() {
 }
 
 cmd_status() {
+  zustand_pruefen lax
   local aktuell
   aktuell="$(laufend)"
   if [ -f "$LIVE/RELEASE" ]; then
@@ -405,7 +471,7 @@ umgebung_setzen "$UMGEBUNG"
 befehl="${1:-}"
 shift || true
 case "$befehl" in
-  preflight | vorbereiten | live_vorhanden | stage | verify | umschalten | status | backup | vorher | rollback)
+  preflight | sperren | freigeben | vorbereiten | live_vorhanden | stage | verify | umschalten | status | backup | vorher | rollback)
     "cmd_$befehl" "$@"
     ;;
   *) die "unbekannter Befehl auf dem Ziel: '$befehl'" ;;

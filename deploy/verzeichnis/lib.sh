@@ -154,7 +154,6 @@ gate() {
 build() {
   step "Build $ID"
   EXPORT="$(mktemp -d)"
-  trap 'rm -rf "$EXPORT"' EXIT
   git -C "$REPO" archive --format=tar "$COMMIT" | tar -x -C "$EXPORT" || die "git archive fehlgeschlagen"
   if [ -n "${BUILD_LOKAL:-}" ]; then
     log "BUILD_LOKAL: $BUILD_LOKAL"
@@ -263,6 +262,7 @@ rollback_befehl() {
     warn "rollback --with-db spielt den Dump von vor dem Deploy ein. Alle Daten seit dem Deploy gehen verloren."
   fi
   push_tools
+  sperren
   local -a args=("${ARG_RELEASE:-}")
   [ "$WITH_DB" = 1 ] && args+=(--with-db)
   step "Rollback ${ARG_RELEASE:-auf das vorige Release}"
@@ -288,11 +288,34 @@ protokoll() {
   fi
 }
 
+# ---------- Sperre und Aufräumen ----------
+GESPERRT=0
+EXPORT=""
+aufraeumen() {
+  if [ "$GESPERRT" = 1 ]; then ziel freigeben || warn "Sperre auf dem Ziel nicht gelöst"; fi
+  if [ -n "$EXPORT" ]; then rm -rf "$EXPORT"; fi
+}
+
+sperren() {
+  ziel sperren "$(ausloeser)"
+  GESPERRT=1
+}
+
+# ziel_preflight — Preflight auf dem Ziel, mit Freigabe eines offenen Zustands.
+ziel_preflight() {
+  if [ "${DEPLOY_ZUSTAND_FREIGEBEN:-}" = 1 ]; then
+    ziel preflight --zustand-freigeben
+  else
+    ziel preflight
+  fi
+}
+
 # ==================================================================================
 main() {
   args_lesen "$@"
   conf_laden
   notweg_pruefen
+  trap aufraeumen EXIT
 
   case "$BEFEHL" in
     check)
@@ -311,7 +334,8 @@ main() {
       ID="${DEPLOY_TS:-$(date +%Y%m%d-%H%M%S)}-${COMMIT:0:7}"
       gate
       push_tools
-      ziel preflight
+      sperren
+      ziel_preflight
       build
       if [ "$DRY_RUN" = 1 ]; then
         dry_run

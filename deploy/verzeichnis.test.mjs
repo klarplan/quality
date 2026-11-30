@@ -1,7 +1,15 @@
 // Tests der Deploy-Bibliothek, Profil «Verzeichnis». Alle Läufe gehen gegen
 // ein lokales Zielverzeichnis (ZIEL=lokal), ohne SSH.
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, test } from 'node:test'
 import { fixture } from './test-hilfe.mjs'
@@ -301,4 +309,71 @@ test('ohne DB_DUMP_CMD meldet --with-db: keine DB konfiguriert', async () => {
   assert.equal(r.code, 1, r.stderr)
   assert.match(r.stderr, /keine DB konfiguriert/)
   assert.equal(manifest(f.live).release, id2)
+})
+
+// ---------- Abbruch-Sicherheit ----------
+
+test('halber Tausch (mv) wird beim nächsten Lauf repariert', async () => {
+  const f = await neu({ umschalten: 'mv' })
+  const r1 = await f.run(['deploy', 'production'], { DEPLOY_TS: '20261130-120001' })
+  assert.equal(r1.code, 0, r1.stderr)
+  const a = manifest(f.live).release ?? ''
+  // Abbruch nach dem ersten mv: LIVE ist weg, das alte Release liegt in releases/.
+  const b = '20261130-120002-bbbbbbb'
+  mkdirSync(join(f.basis, 'releases', b), { recursive: true })
+  renameSync(f.live, join(f.basis, 'releases', a))
+  writeFileSync(join(f.basis, '.deploy', 'umschalten'), `neu=${b}\nalt=${a}\n`)
+  const r = await f.run(['status', 'production'])
+  assert.equal(r.code, 0, r.stderr)
+  assert.match(r.stderr, /repariert/)
+  assert.equal(manifest(f.live).release, a)
+  assert.equal(existsSync(join(f.basis, '.deploy', 'umschalten')), false)
+})
+
+test('offener Zustand mit laufender Instanz bricht deploy ab mit Hinweis auf rollback', async () => {
+  const f = await neu()
+  await f.run(['deploy', 'production'])
+  const id = manifest(f.live).release
+  writeFileSync(join(f.basis, '.deploy', 'umschalten'), `neu=${id}\nalt=\n`)
+  f.commit({ 'index.html': 'v2\n' })
+  const r = await f.run(['deploy', 'production'])
+  assert.equal(r.code, 1, r.stderr)
+  assert.match(r.stderr, /rollback/)
+  assert.match(r.stderr, /DEPLOY_ZUSTAND_FREIGEBEN/)
+  assert.equal(manifest(f.live).release, id)
+})
+
+test('DEPLOY_ZUSTAND_FREIGEBEN=1 lässt den Deploy nach Prüfung zu', async () => {
+  const f = await neu()
+  await f.run(['deploy', 'production'])
+  const id = manifest(f.live).release
+  writeFileSync(join(f.basis, '.deploy', 'umschalten'), `neu=${id}\nalt=\n`)
+  const sha = f.commit({ 'index.html': 'v2\n' })
+  const r = await f.run(['deploy', 'production'], { DEPLOY_ZUSTAND_FREIGEBEN: '1' })
+  assert.equal(r.code, 0, r.stderr)
+  assert.equal(manifest(f.live).commit, sha)
+})
+
+test('zweiter Lauf bricht an der Sperre ab', async () => {
+  const f = await neu()
+  await f.run(['deploy', 'production'])
+  const id = manifest(f.live).release
+  mkdirSync(join(f.basis, '.deploy', 'lock'))
+  writeFileSync(
+    join(f.basis, '.deploy', 'lock', 'info'),
+    `seit=${Math.floor(Date.now() / 1000)}\nlauf=test\n`,
+  )
+  f.commit({ 'index.html': 'v2\n' })
+  const r = await f.run(['deploy', 'production'])
+  assert.equal(r.code, 1, r.stderr)
+  assert.match(r.stderr, /Sperre/)
+  assert.equal(manifest(f.live).release, id)
+  assert.ok(existsSync(join(f.basis, '.deploy', 'lock')), 'fremde Sperre bleibt liegen')
+})
+
+test('nach einem Lauf ist die Sperre wieder frei', async () => {
+  const f = await neu()
+  const r = await f.run(['deploy', 'production'])
+  assert.equal(r.code, 0, r.stderr)
+  assert.equal(existsSync(join(f.basis, '.deploy', 'lock')), false)
 })
