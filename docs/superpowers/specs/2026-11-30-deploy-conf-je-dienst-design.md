@@ -45,6 +45,7 @@ ein Argument `--conf` ändert die Aufruf-Syntax und `usage()` beider Profile; ei
 `lib/deploy-test-hilfe.mjs` `fixtureImage`: Option für eine zweite Konfiguration im selben Repo und Stack (zweites Image, zweite `DIGEST_VAR`, zweiter Dienst in der Compose-Datei). Das Fake-docker kennt heute nur `FAKE_IMAGE`/`FAKE_DIGEST_VAR`. Es braucht eine Liste.
 
 `lib/deploy-image.test.mjs`:
+
 - Deploy mit `DEPLOY_CONF=deploy/b.conf` ändert nur die `.env`-Zeile von B. Die Zeile von A und `.deploy/<a>/` bleiben gleich.
 - Rollback von B ändert A nicht.
 - Deploy A, dann Deploy B im selben Stack: beide grün, getrennte `releases/`.
@@ -55,6 +56,7 @@ ein Argument `--conf` ändert die Aufruf-Syntax und `usage()` beider Profile; ei
 `lib/deploy-verzeichnis.test.mjs`: ein Test, dass `DEPLOY_CONF` dort ebenfalls wirkt und der Standard gleich bleibt.
 
 `lib/deploy-vorlagen.test.mjs` (`binDeployFixture`):
+
 - `DEPLOY_CONF=deploy/x.conf` mit `PROFIL=image` wählt `deploy/image`, auch ohne `deploy.conf`.
 - Gesetzte, aber fehlende `DEPLOY_CONF`: Exit 2.
 - `DEPLOY_CONF=../x.conf`: Exit 2.
@@ -71,4 +73,3 @@ Danach Version taggen: v0.2.45 (gleicher Weg wie `3f5acc7 build: Version 0.2.44`
 - `node --test lib/deploy-image.test.mjs lib/deploy-verzeichnis.test.mjs lib/deploy-vorlagen.test.mjs` grün.
 - `shellcheck` über `deploy/**/*.sh` und `deploy/vorlagen/bin-deploy` (läuft im Gate).
 - Vor «bereit fürs Review»: `node bin/quality gate` lokal, Skill `superpowers:verification-before-completion`.
-
