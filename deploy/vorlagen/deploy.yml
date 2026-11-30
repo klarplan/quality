@@ -1,0 +1,104 @@
+# Vorlage für .github/workflows/deploy.yml eines Repos (Profil «Verzeichnis»).
+# Kopiere die Datei unverändert. Der Dateiname muss deploy.yml sein: Der
+# Job-Start-Hook des Deploy-Runners lässt nur diesen Workflow zu, nur über
+# workflow_dispatch und nur auf refs/heads/main. Einen anderen Auslöser gibt es nicht.
+#
+# Die Logik steht in bin/deploy. Der Workflow ist nur der Knopf.
+# Doku: deploy/README.md im quality-Paket.
+name: Deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      umgebung:
+        description: 'Umgebung'
+        type: choice
+        options: [staging, production]
+        required: true
+      aktion:
+        description: 'Aktion'
+        type: choice
+        options: [deploy, rollback, check, status]
+        default: deploy
+      release:
+        description: 'Nur rollback: Release-ID (leer = voriges Release)'
+        type: string
+        required: false
+      mit_db:
+        description: 'Nur rollback: Dump von vor dem Deploy einspielen'
+        type: boolean
+        default: false
+      bestaetigung:
+        description: 'production: «production». Mit DB: «<umgebung>-mit-db»'
+        type: string
+        required: false
+
+# contents: write für den Tag deploy/production/<id>.
+permissions:
+  contents: write
+  checks: read
+  statuses: read
+
+# Nie zwei Läufe auf dieselbe Umgebung. Ein laufender Deploy wird nicht abgebrochen.
+concurrency:
+  group: deploy-${{ inputs.umgebung }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: [self-hosted, deploy]
+    timeout-minutes: 60
+    steps:
+      - name: Bestätigung prüfen
+        env:
+          UMGEBUNG: ${{ inputs.umgebung }}
+          AKTION: ${{ inputs.aktion }}
+          BESTAETIGUNG: ${{ inputs.bestaetigung }}
+          MIT_DB: ${{ inputs.mit_db }}
+        run: |
+          set -euo pipefail
+          if [ "$MIT_DB" = true ]; then
+            if [ "$AKTION" != rollback ]; then
+              echo "::error::mit_db gilt nur für rollback."
+              exit 1
+            fi
+            if [ "$BESTAETIGUNG" != "$UMGEBUNG-mit-db" ]; then
+              echo "::error::rollback mit DB: Alle Daten seit dem Deploy gehen verloren. Bestätige mit «$UMGEBUNG-mit-db»."
+              exit 1
+            fi
+          elif [ "$UMGEBUNG" = production ] && [ "$BESTAETIGUNG" != production ]; then
+            case "$AKTION" in
+              deploy | rollback)
+                echo "::error::$AKTION auf production braucht die Bestätigung «production»."
+                exit 1
+                ;;
+            esac
+          fi
+          echo "Bestätigung OK: $AKTION $UMGEBUNG"
+
+      # fetch-depth: 0, damit bin/deploy origin/main und Tags kennt.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # Node für quality deploy-check und für BUILD_LOKAL (Assets).
+      # PHP und composer gibt es auf dem Runner nicht. composer läuft über BUILD_ZIEL auf dem Ziel.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: bin/deploy
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UMGEBUNG: ${{ inputs.umgebung }}
+          AKTION: ${{ inputs.aktion }}
+          RELEASE: ${{ inputs.release }}
+          MIT_DB: ${{ inputs.mit_db }}
+        run: |
+          set -euo pipefail
+          args=("$AKTION" "$UMGEBUNG")
+          if [ "$AKTION" = rollback ]; then
+            if [ -n "$RELEASE" ]; then args+=("$RELEASE"); fi
+            if [ "$MIT_DB" = true ]; then args+=(--with-db); fi
+          fi
+          bin/deploy "${args[@]}"
