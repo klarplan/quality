@@ -11,6 +11,10 @@
 # Das Profil steht in deploy.conf als PROFIL=image oder PROFIL=verzeichnis.
 # Fehlt der Schlüssel, gilt verzeichnis.
 #
+# Ein Repo mit mehreren Images hält eine Konfiguration je Image. DEPLOY_CONF
+# nennt sie relativ zum Repo, z. B. DEPLOY_CONF=deploy/gads-mcp.conf bin/deploy check staging.
+# Ohne DEPLOY_CONF gilt deploy.conf.
+#
 # Die Bibliothek kommt aus QUALITY_DIR, vendor/standout/quality oder
 # node_modules/@standout/quality. Fehlen alle drei (Deploy-Runner ohne composer),
 # lädt das Skript den Stand, den composer.lock oder package-lock.json festhält,
@@ -42,17 +46,41 @@ quality_sha() {
   printf '%s' "$sha"
 }
 
-# profil — PROFIL aus deploy.conf, sonst verzeichnis. Exit 2 bei einem unbekannten Wert.
+# fehler2 <text> — Meldung nach stderr, Exit 2 (falsche Eingabe).
+fehler2() {
+  printf '    FEHLER: %s\n' "$*" >&2
+  exit 2
+}
+
+# conf_datei — Pfad der Konfiguration relativ zum Repo. Mit DEPLOY_CONF muss die
+# Datei im Repo liegen und es geben. Sonst Exit 2.
+conf_datei() {
+  local pfad="${DEPLOY_CONF:-}"
+  while [ "${pfad#./}" != "$pfad" ]; do pfad="${pfad#./}"; done
+  if [ -z "$pfad" ]; then
+    printf 'deploy.conf'
+    return 0
+  fi
+  # "/$pfad/" beginnt mit // genau dann, wenn der Pfad absolut ist.
+  case "/$pfad/" in
+    //?* | */../*) fehler2 "DEPLOY_CONF muss ein Pfad relativ zum Repo sein, ohne .. : $DEPLOY_CONF" ;;
+  esac
+  [ -f "$pfad" ] || fehler2 "DEPLOY_CONF $pfad fehlt in $REPO"
+  printf '%s' "$pfad"
+}
+
+# profil — PROFIL aus der Konfiguration, sonst verzeichnis. Exit 2 bei einem unbekannten Wert.
 profil() {
-  local p=""
-  if [ -f deploy.conf ]; then
-    p="$(sed -n "s/^PROFIL=['\"]\{0,1\}\([^'\"]*\).*/\1/p" deploy.conf | tail -n 1)"
+  local p="" conf
+  # In $(…) gilt set -e nicht. Darum den Exit-Code von conf_datei selbst weitergeben.
+  conf="$(conf_datei)" || exit $?
+  if [ -f "$conf" ]; then
+    p="$(sed -n "s/^PROFIL=['\"]\{0,1\}\([^'\"]*\).*/\1/p" "$conf" | tail -n 1)"
   fi
   case "${p:-verzeichnis}" in
     image | verzeichnis) printf '%s' "${p:-verzeichnis}" ;;
     *)
-      printf '    FEHLER: deploy.conf: PROFIL ist %s, erlaubt sind image oder verzeichnis\n' "$p" >&2
-      exit 2
+      fehler2 "$conf: PROFIL ist $p, erlaubt sind image oder verzeichnis"
       ;;
   esac
 }
