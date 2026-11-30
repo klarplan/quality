@@ -11,7 +11,7 @@
 #   sperren <lauf>     Sperre .deploy/lock nehmen (je Stack).
 #   freigeben          Sperre lösen.
 #   artefakt <sha>     <IMAGE>:<sha> ziehen, Label prüfen. Letzte Zeile stdout: Digest.
-#   dienste            Dienste des Stacks, die IMAGE fahren.
+#   dienste [<digest>] Dienste des Stacks, die IMAGE fahren (mit diesem Digest in der .env).
 #   digest_laufend     Digest aus der Zeile DIGEST_VAR in <STACK>/.env (leer, wenn keine).
 #   stage <id> <digest>  docker compose pull mit dem neuen Digest. Laufende Container bleiben.
 #   pruefung <id>      Release-Eintrag von stdin nach releases/<id>, auf die ID geprüft.
@@ -325,9 +325,20 @@ print(labels.get("org.opencontainers.image.revision", ""))
 # dienste — alle Dienste des Stacks, deren Image IMAGE ist. Gefragt wird der
 # Stack auf der Box, nicht eine Liste: Am 18.08.2026 lief meta-scheduler auf altem
 # Code, weil eine gepflegte Liste ihn vergessen hatte (mcp-stack).
+# Mit <digest> liest compose eine Kopie der .env mit diesem Digest. So geht auch
+# ein erster Deploy, wenn die Compose-Datei ${DIGEST_VAR:?…} verlangt und die Zeile fehlt.
 cmd_dienste() {
-  local json liste
-  json="$(compose config --format json)" || die "Die Box liefert keine Stack-Konfiguration ($STACK)"
+  local digest="${1:-}" envdatei="" json liste
+  [ -n "$digest" ] || digest="$(env_digest)"
+  if [ -n "$digest" ]; then
+    envdatei="$(mktemp "$STACK/.env.dienste.XXXXXX")"
+    env_mit "$digest" "$envdatei"
+  fi
+  json="$(compose ${envdatei:+--env-file "$envdatei"} config --format json)" || {
+    [ -z "$envdatei" ] || rm -f "$envdatei"
+    die "Die Box liefert keine Stack-Konfiguration ($STACK)"
+  }
+  [ -z "$envdatei" ] || rm -f "$envdatei"
   liste="$(printf '%s' "$json" | python3 -c '
 import json, sys
 def name(ref):
@@ -351,7 +362,7 @@ cmd_digest_laufend() { env_digest; }
 cmd_stage() {
   local id="$1" digest="$2" tmp dienste
   release_id_pruefen "$id"
-  dienste="$(cmd_dienste)"
+  dienste="$(cmd_dienste "$digest")"
   tmp="$(mktemp "$STACK/.env.stage.XXXXXX")"
   env_mit "$digest" "$tmp"
   # shellcheck disable=SC2086 # dienste ist eine Liste von Namen.
@@ -421,7 +432,7 @@ laufend_sichern() {
 umschalten_kern() {
   local id="$1" alt digest dienste
   digest="$(release_feld "$id" digest)"
-  dienste="$(cmd_dienste)"
+  dienste="$(cmd_dienste "$digest")"
   alt="$(laufend_sichern)"
   printf 'neu=%s\nalt=%s\n' "$id" "$alt" >"$IMG_STATE/umschalten"
   export DEPLOY_REF="$IMAGE@$digest"
@@ -520,9 +531,11 @@ dump_fuer() {
 rollback_kern() {
   local id="$1" with_db="$2" dump="$3" auto="$4" halb="$5" aktuell digest dienste
   digest="$(release_feld "$id" digest)"
-  dienste="$(cmd_dienste)"
+  dienste="$(cmd_dienste "$digest")"
   aktuell="$(laufend)"
-  printf 'neu=%s\nalt=%s\n' "$id" "$aktuell" >"$IMG_STATE/umschalten"
+  # alt ist hier das Ziel selbst. Bricht der Rollback ab, nimmt der nächste
+  # rollback ohne ID wieder dieses Ziel und nie das Release, von dem er wegwollte.
+  printf 'neu=%s\nalt=%s\n' "$id" "$id" >"$IMG_STATE/umschalten"
   export DEPLOY_REF="$IMAGE@$digest"
   hook QUIESCE_CMD "$STACK"
   env_setzen "$digest"
@@ -547,7 +560,7 @@ rollback_kern() {
   elif [ "$auto" = 1 ]; then
     # Das rote Release ist kein sinnvolles Ziel für den nächsten Rollback.
     if [ -f "$IMG_STATE/vorher-davor" ]; then mv "$IMG_STATE/vorher-davor" "$IMG_STATE/vorher"; else rm -f "$IMG_STATE/vorher"; fi
-  else
+  elif [ "$aktuell" != "$id" ]; then
     printf '%s\n' "$aktuell" >"$IMG_STATE/vorher"
   fi
   printf '%s\n' "$id" >"$IMG_STATE/aktuell"
@@ -574,7 +587,9 @@ cmd_rollback() {
   release_id_pruefen "$id"
   [ -f "$RELEASES/$id" ] || die "Release $id liegt nicht auf der Box (bin/deploy status zeigt die Liste)"
   [[ "$(release_feld "$id" digest)" =~ ^sha256:[0-9a-f]{64}$ ]] || die "Release $id hat keinen gültigen Digest"
-  if [ "$halb" = 0 ] && [ "$id" = "$(laufend)" ]; then die "Release $id läuft schon"; fi
+  # Mit --with-db darf das Ziel schon laufen: nach einem Auto-Rollback fehlt sonst
+  # der Weg, den Dump von vor dem roten Deploy einzuspielen.
+  if [ "$halb" = 0 ] && [ "$with_db" = 0 ] && [ "$id" = "$(laufend)" ]; then die "Release $id läuft schon"; fi
   if [ "$with_db" = 1 ]; then
     [ -n "${DB_RESTORE_CMD:-}" ] || die "keine DB konfiguriert: DB_RESTORE_CMD ist leer"
     dump="$(dump_fuer "$id")"

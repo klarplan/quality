@@ -88,28 +88,28 @@ services:
 Die Datei ist ein Bash-Fragment. Werte mit Leerzeichen oder `$` stehen in einfachen Anführungszeichen.
 Pflicht sind `PROFIL`, `IMAGE`, `DIGEST_VAR` und `<UMGEBUNG>_ZIEL`, `<UMGEBUNG>_STACK`, `<UMGEBUNG>_URL` für die Umgebung des Laufs.
 
-| Schlüssel                           | Standard         | Bedeutung                                                                                                                     |
-| ----------------------------------- | ---------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `PROFIL`                            | `verzeichnis`    | `image` wählt dieses Profil. `bin/deploy` liest den Schlüssel.                                                                |
-| `IMAGE`                             | –                | Image in GHCR ohne Tag, z. B. `ghcr.io/standout-ch/<repo>`.                                                                   |
-| `DIGEST_VAR`                        | –                | Variable in `<STACK>/.env`, die die Compose-Datei liest. Fehlt die Zeile, kommt sie ans Ende. Alle anderen Zeilen bleiben.    |
-| `STAGING_ZIEL`, `PRODUCTION_ZIEL`   | –                | SSH-Alias aus `~/.ssh/config` des Runners. `lokal` heisst: kein SSH, nur für Tests.                                           |
-| `STAGING_STACK`, `PRODUCTION_STACK` | –                | Absoluter Pfad des Compose-Ordners auf der Box.                                                                               |
-| `STAGING_URL`, `PRODUCTION_URL`     | –                | Öffentliche Adresse ohne `/` am Ende. Der Smoke-Test hängt die Pfade an.                                                      |
-| `COMPOSE_LOKAL`                     | leer             | Compose-Datei im Repo. Der Preflight vergleicht sie per md5 mit `<STACK>/docker-compose.yml`. Leer heisst: kein Vergleich.    |
-| `KEEP_RELEASES`                     | `5`              | Zahl der Release-Einträge, das laufende mitgezählt. Mindestens 2.                                                             |
-| `KEEP_BACKUPS`                      | `5`              | Zahl der DB-Backups.                                                                                                          |
-| `HEALTH_TIMEOUT`                    | `120`            | Sekunden, die der Health-Wait je Dienst auf `healthy` wartet.                                                                 |
-| `HEALTH_INTERVALL`                  | `4`              | Sekunden zwischen zwei Abfragen im Health-Wait.                                                                               |
-| `PULL_PAUSE`                        | `10`             | Pause zwischen den drei Versuchen von `docker pull`: Versuch × `PULL_PAUSE` Sekunden.                                         |
-| `DB_DUMP_CMD`                       | leer             | Schreibt den Dump nach stdout. Läuft im Stack-Ordner. Leer heisst: keine DB, kein Backup, kein `--with-db`.                   |
-| `DB_DUMP_ENDE`                      | `Dump completed` | Text der letzten Zeile des Dumps. Postgres: `PostgreSQL database dump complete`. MySQL: `Dump completed`.                     |
-| `DB_RESTORE_CMD`                    | leer             | Liest den Dump von stdin. Nötig für `rollback --with-db`.                                                                     |
-| `MIGRATIONS_CMD`                    | leer             | Gibt in der letzten Zeile die Zahl anstehender Migrationen aus. Sieht `DEPLOY_REF`. Leer heisst: unbekannt, also Dump.        |
-| `MIGRATE_CMD`                       | leer             | Migration nach `docker compose up -d`. Leer, wenn das Image beim Start selbst migriert (adboard).                             |
-| `QUIESCE_CMD`, `RESUME_CMD`         | leer             | Worker anhalten und wieder starten. Läuft bei Deploy und Rollback.                                                            |
-| `NACH_UP_CMD`                       | leer             | Läuft nach dem Health-Wait, z. B. ein Nachzieh-Sync. Ein Fehler ist nur eine Warnung.                                         |
-| `SMOKE_CHECKS`                      | leer             | `"METHODE PFAD CODE"`, getrennt durch `\|`, z. B. `"GET / 200\|GET /up 200"`. Leer heisst: kein Smoke-Test, nur eine Warnung. |
+| Schlüssel                           | Standard         | Bedeutung                                                                                                                                                  |
+| ----------------------------------- | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PROFIL`                            | `verzeichnis`    | `image` wählt dieses Profil. `bin/deploy` liest den Schlüssel.                                                                                             |
+| `IMAGE`                             | –                | Image in GHCR ohne Tag, z. B. `ghcr.io/standout-ch/<repo>`.                                                                                                |
+| `DIGEST_VAR`                        | –                | Variable in `<STACK>/.env`, die die Compose-Datei liest. Fehlt die Zeile, kommt sie ans Ende. Alle anderen Zeilen bleiben.                                 |
+| `STAGING_ZIEL`, `PRODUCTION_ZIEL`   | –                | SSH-Alias aus `~/.ssh/config` des Runners. `lokal` heisst: kein SSH, nur für Tests.                                                                        |
+| `STAGING_STACK`, `PRODUCTION_STACK` | –                | Absoluter Pfad des Compose-Ordners auf der Box.                                                                                                            |
+| `STAGING_URL`, `PRODUCTION_URL`     | –                | Öffentliche Adresse ohne `/` am Ende. Der Smoke-Test hängt die Pfade an.                                                                                   |
+| `COMPOSE_LOKAL`                     | leer             | Compose-Datei im Repo. Der Preflight vergleicht sie per md5 mit `<STACK>/docker-compose.yml`. Leer heisst: kein Vergleich.                                 |
+| `KEEP_RELEASES`                     | `5`              | Zahl der Release-Einträge, das laufende mitgezählt. Mindestens 2.                                                                                          |
+| `KEEP_BACKUPS`                      | `5`              | Zahl der DB-Backups.                                                                                                                                       |
+| `HEALTH_TIMEOUT`                    | `120`            | Sekunden, die der Health-Wait je Dienst auf `healthy` wartet.                                                                                              |
+| `HEALTH_INTERVALL`                  | `4`              | Sekunden zwischen zwei Abfragen im Health-Wait.                                                                                                            |
+| `PULL_PAUSE`                        | `10`             | Pause zwischen den drei Versuchen von `docker pull`: Versuch × `PULL_PAUSE` Sekunden.                                                                      |
+| `DB_DUMP_CMD`                       | leer             | Schreibt den Dump nach stdout. Läuft im Stack-Ordner. Leer heisst: keine DB, kein Backup, kein `--with-db`.                                                |
+| `DB_DUMP_ENDE`                      | `Dump completed` | Text der letzten Zeile des Dumps. Postgres: `PostgreSQL database dump complete`. MySQL: `Dump completed`.                                                  |
+| `DB_RESTORE_CMD`                    | leer             | Liest den Dump von stdin. Nötig für `rollback --with-db`.                                                                                                  |
+| `MIGRATIONS_CMD`                    | leer             | Gibt in der letzten Zeile die Zahl anstehender Migrationen aus. Sieht `DEPLOY_REF`. Leer heisst: unbekannt, also Dump. Scheitert er, bricht der Deploy ab. |
+| `MIGRATE_CMD`                       | leer             | Migration nach `docker compose up -d`. Leer, wenn das Image beim Start selbst migriert (adboard).                                                          |
+| `QUIESCE_CMD`, `RESUME_CMD`         | leer             | Worker anhalten und wieder starten. Läuft bei Deploy und Rollback.                                                                                         |
+| `NACH_UP_CMD`                       | leer             | Läuft nach dem Health-Wait, z. B. ein Nachzieh-Sync. Ein Fehler ist nur eine Warnung.                                                                      |
+| `SMOKE_CHECKS`                      | leer             | `"METHODE PFAD CODE"`, getrennt durch `\|`, z. B. `"GET / 200\|GET /up 200"`. Leer heisst: kein Smoke-Test, nur eine Warnung.                              |
 
 Alle Befehle laufen auf der Box im Stack-Ordner mit `bash -euo pipefail`.
 Sie sehen `DEPLOY_BASIS` (gleich dem Stack-Ordner), `DEPLOY_UMGEBUNG`, `DEPLOY_RELEASE` und `DEPLOY_REF` (`<IMAGE>@<digest>` des Image, das gerade startet).
@@ -145,16 +145,18 @@ Der Rollback schreibt den Digest des Release in die `.env`, zieht ihn und starte
 Der Code-Rollback ist der Normalfall. Eine Migration muss darum mit dem Code des Vorstands verträglich sein.
 `--with-db` warnt vorher und spielt den jüngsten Dump ein, der entstand, während `<release-id>` lief.
 Nach einem Abbruch im Umschalten nimmt `rollback` ohne ID das alte Release aus dem offenen Zustand.
+Bricht ein Rollback selbst ab, bleibt sein Ziel im offenen Zustand. Ein neuer `rollback` ohne ID nimmt wieder dieses Ziel.
+`rollback <id> --with-db` geht auch, wenn `<id>` schon läuft. So spielt er nach einem Auto-Rollback den Dump von vor dem roten Deploy ein.
 
 ## Abbruch
 
-| Abbruch in                                  | Zustand                                                    | Was tun                                                                   |
-| ------------------------------------------- | ---------------------------------------------------------- | ------------------------------------------------------------------------- |
-| Preflight, Gate, Artefakt, Stage, Backup    | Container unverändert; neues Image liegt evtl. auf der Box | Ursache beheben, neu deployen.                                            |
-| Umschalten rot (Health, Digest, compose)    | Auto-Rollback auf den vorigen Digest, Exit 1               | Ursache beheben. Logs: `docker compose logs --tail 50 <dienst>`.          |
-| Smoke-Test rot                              | Auto-Rollback auf den vorigen Digest, Exit 1               | Ursache beheben. Beim ersten Deploy gibt es nur den Stand `<ts>-vorher`.  |
-| SSH-Verbindung im Umschalten weg (Code 255) | offen: Das Umschalten läuft auf der Box vielleicht weiter  | `status` prüfen, dann `rollback` oder `DEPLOY_ZUSTAND_FREIGEBEN=1`.       |
-| Sperre liegt                                | zweiter Lauf bricht ab                                     | warten. Lief der erste Lauf sicher nicht mehr: `DEPLOY_SPERRE_BRECHEN=1`. |
+| Abbruch in                                  | Zustand                                                                       | Was tun                                                                                     |
+| ------------------------------------------- | ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| Preflight, Gate, Artefakt, Stage, Backup    | Container unverändert; neues Image liegt evtl. auf der Box                    | Ursache beheben, neu deployen.                                                              |
+| Umschalten rot (Health, Digest, compose)    | Auto-Rollback auf den vorigen Digest, Exit 1                                  | Ursache beheben. Logs: `docker compose logs --tail 50 <dienst>`.                            |
+| Smoke-Test rot                              | Auto-Rollback auf den vorigen Digest, Exit 1                                  | Ursache beheben. Beim ersten Deploy gibt es nur den Stand `<ts>-vorher`.                    |
+| SSH-Verbindung im Umschalten weg (Code 255) | offen: Das Umschalten läuft auf der Box vielleicht weiter. Die Sperre bleibt. | `status` und Log in `.deploy/log/` prüfen. Danach `rollback` mit `DEPLOY_SPERRE_BRECHEN=1`. |
+| Sperre liegt                                | zweiter Lauf bricht ab                                                        | warten. Lief der erste Lauf sicher nicht mehr: `DEPLOY_SPERRE_BRECHEN=1`.                   |
 
 Ein offener Zustand blockiert den nächsten `deploy`. Eine Migration bleibt nach jedem Auto-Rollback in der DB. Die Meldung sagt das.
 Das Umschalten läuft auf der Box mit `trap '' HUP PIPE` und schreibt zuerst in eine Logdatei. Ein Ende der SSH-Verbindung bricht es nicht ab.

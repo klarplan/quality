@@ -17,7 +17,10 @@ if [ "$1" = compose ]; then
   sub="$1"; shift
   case "$sub" in
     version) echo "Docker Compose version v2.99.0" ;;
-    config) sed "s|\${$FAKE_DIGEST_VAR}|$(env_digest "$envdatei")|g" compose.json ;;
+    config)
+      d="$(env_digest "$envdatei")"
+      [ -n "$d" ] || { echo "required variable $FAKE_DIGEST_VAR is missing a value" >&2; exit 1; }
+      sed "s|\${$FAKE_DIGEST_VAR}|$d|g" compose.json ;;
     pull)
       d="$(env_digest "$envdatei")"
       in_registry "$d" || { echo "manifest unknown: $d" >&2; exit 1; } ;;

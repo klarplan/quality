@@ -59,7 +59,7 @@ dry_run() {
   step "Dry-Run: Vergleich mit dem laufenden Stand"
   local alt dienste
   alt="$(ziel digest_laufend)" || die "Box nicht erreichbar"
-  dienste="$(ziel dienste)" || die "Dienste nicht lesbar"
+  dienste="$(ziel dienste "$DIGEST")" || die "Dienste nicht lesbar"
   log "Dienste: $dienste"
   log "läuft:   ${alt:-kein Digest in .env}"
   log "neu:     $DIGEST"
@@ -120,7 +120,11 @@ umschalten() {
   ziel umschalten "$ID" || rc=$?
   case "$rc" in
     0) return 0 ;;
-    255) die "Verbindung zur Box im Umschalten verloren (Code $rc). Das Umschalten läuft dort vielleicht weiter. Prüfe mit bin/deploy status $UMGEBUNG, dann rollback oder DEPLOY_ZUSTAND_FREIGEBEN=1." ;;
+    255)
+      # Die Sperre bleibt liegen: Ein Rollback darf nicht parallel zum Umschalten laufen.
+      GESPERRT=0
+      die "Verbindung zur Box im Umschalten verloren (Code $rc). Das Umschalten läuft dort vielleicht weiter. Die Sperre bleibt. Prüfe mit bin/deploy status $UMGEBUNG. Ist das Umschalten dort zu Ende (Log in .deploy/log/): rollback mit DEPLOY_SPERRE_BRECHEN=1 oder DEPLOY_ZUSTAND_FREIGEBEN=1."
+      ;;
     *) auto_rollback "Umschalten rot (Code $rc: Health, Digest oder compose)" ;;
   esac
 }
