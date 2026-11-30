@@ -182,5 +182,5 @@ Der Ausweg ist `rollback` oder nach der Prüfung `DEPLOY_ZUSTAND_FREIGEBEN=1`.
 
 ## Tests
 
-`deploy/verzeichnis.test.mjs` und `deploy/vorlagen.test.mjs` laufen mit `npm test`.
+`lib/deploy-verzeichnis.test.mjs` und `lib/deploy-vorlagen.test.mjs` laufen mit `npm test`.
 Sie deployen gegen ein lokales Zielverzeichnis (`ZIEL=lokal`) ohne SSH. Hosts heissen `*.example.test` oder `localhost`.
