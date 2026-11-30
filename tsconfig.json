@@ -12,6 +12,7 @@
   "include": [
     "*.js",
     "bin/*.mjs",
+    "deploy/*.mjs",
     "configs/*.js",
     "configs/*.mjs",
     "guards/*.mjs",

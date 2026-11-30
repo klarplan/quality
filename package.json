@@ -16,6 +16,7 @@
   },
   "files": [
     "bin",
+    "deploy",
     "lib",
     "stacks",
     "guards",
@@ -28,7 +29,7 @@
     "node": ">=24"
   },
   "scripts": {
-    "test": "node --test 'bin/*.test.mjs' 'lib/*.test.mjs' 'guards/*.test.mjs' 'configs/*.test.mjs' 'hooks/*.test.mjs' 'stacks/*.test.mjs' 'skills/*/*.test.mjs'"
+    "test": "node --test 'bin/*.test.mjs' 'lib/*.test.mjs' 'guards/*.test.mjs' 'configs/*.test.mjs' 'hooks/*.test.mjs' 'stacks/*.test.mjs' 'skills/*/*.test.mjs' 'deploy/*.test.mjs'"
   },
   "devDependencies": {
     "@types/node": "^20.19.43",
