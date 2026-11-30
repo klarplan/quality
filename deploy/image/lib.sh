@@ -54,13 +54,40 @@ artefakt() {
   ok "Digest $DIGEST"
 }
 
+# ---------- Dry-Run ----------
+dry_run() {
+  step "Dry-Run: Vergleich mit dem laufenden Stand"
+  local alt dienste
+  alt="$(ziel digest_laufend)" || die "Box nicht erreichbar"
+  dienste="$(ziel dienste)" || die "Dienste nicht lesbar"
+  log "Dienste: $dienste"
+  log "läuft:   ${alt:-kein Digest in .env}"
+  log "neu:     $DIGEST"
+  ok "Dry-Run fertig. Nichts verändert."
+}
+
+# ---------- Stufe 6: Prüfung ----------
+# release_manifest — Release-Eintrag für die Box nach stdout.
+release_manifest() {
+  echo "release=$ID"
+  echo "commit=$COMMIT"
+  echo "image=$IMAGE"
+  echo "digest=$DIGEST"
+  echo "umgebung=$UMGEBUNG"
+  echo "zeit=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  echo "ausloeser=$(ausloeser)"
+  echo "gate=$(printf '%s' "${GATE_ZEILE:-}" | tr '\n' ' ')"
+}
+
 # ---------- Sperre und Aufräumen ----------
 GESPERRT=0
 GEPUSHT=0
+STAGE_ID=""
 # aufraeumen — EXIT-Trap. Er gibt den Code des Laufs weiter. bash 3.2 meldete
 # sonst nach einem Fehler den Code des letzten Befehls im Trap, also 0.
 aufraeumen() {
   local rc=$?
+  if [ -n "$STAGE_ID" ]; then ziel verwerfen "$STAGE_ID" || warn "Release-Eintrag $STAGE_ID nicht entfernt"; fi
   if [ "$GESPERRT" = 1 ]; then ziel freigeben || warn "Sperre auf der Box nicht gelöst"; fi
   if [ "$GEPUSHT" = 1 ]; then ziel werkzeug_weg || true; fi
   exit "$rc"
@@ -90,7 +117,21 @@ main() {
       sperren
       box_preflight
       artefakt
-      die "deploy ist noch nicht umgesetzt"
+      if [ "$DRY_RUN" = 1 ]; then
+        dry_run
+        return 0
+      fi
+      step "Stage $ID"
+      ziel stage "$ID" "$DIGEST"
+      step "Prüfung $ID"
+      STAGE_ID="$ID"
+      release_manifest | ziel pruefung "$ID"
+      step "Umschalten auf $ID"
+      ziel umschalten "$ID"
+      STAGE_ID=""
+      smoke || die "Smoke-Test rot"
+      protokoll
+      ok "Deploy fertig: $ID läuft auf $UMGEBUNG ($DIGEST)"
       ;;
     *) die "$BEFEHL ist noch nicht umgesetzt" ;;
   esac

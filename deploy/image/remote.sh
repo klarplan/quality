@@ -12,6 +12,12 @@
 #   freigeben          Sperre lösen.
 #   artefakt <sha>     <IMAGE>:<sha> ziehen, Label prüfen. Letzte Zeile stdout: Digest.
 #   dienste            Dienste des Stacks, die IMAGE fahren.
+#   digest_laufend     Digest aus der Zeile DIGEST_VAR in <STACK>/.env (leer, wenn keine).
+#   stage <id> <digest>  docker compose pull mit dem neuen Digest. Laufende Container bleiben.
+#   pruefung <id>      Release-Eintrag von stdin nach releases/<id>, auf die ID geprüft.
+#   verwerfen <id>     Release-Eintrag entfernen, der nie live ging.
+#   umschalten <id>    .env-Zeile tauschen, up -d, Health-Wait, Digest-Prüfung.
+#   vorher             ID des vorigen Release (leer, wenn es keines gibt).
 set -euo pipefail
 
 # Gemeinsame Ziel-Seite. Im Lauf-Verzeichnis liegt ziel.sh neben remote.sh,
@@ -104,6 +110,126 @@ pull_mit_retry() {
     warn "Das sieht nach dem GHCR-Zugang der Box aus (docker login ghcr.io, read:packages)."
   fi
   return 1
+}
+
+
+# ---------- Release-Einträge ----------
+# release_feld <id> <schlüssel> — Wert aus releases/<id>, sonst leer.
+release_feld() {
+  [ -f "$RELEASES/$1" ] || return 0
+  sed -n "s/^$2=//p" "$RELEASES/$1" | head -n 1
+}
+
+# laufend — ID des laufenden Release, sonst leer.
+laufend() {
+  local id
+  [ -f "$IMG_STATE/aktuell" ] || return 0
+  id="$(head -n 1 "$IMG_STATE/aktuell")"
+  if id_gueltig "$id" && [ -f "$RELEASES/$id" ]; then printf '%s\n' "$id"; fi
+}
+
+# releases_aufraeumen — behält KEEP_RELEASES Einträge, das laufende mitgezählt.
+releases_aufraeumen() {
+  local aktuell name d
+  aktuell="$(laufend)"
+  local -a inaktiv=()
+  for d in "$RELEASES"/*; do
+    [ -f "$d" ] || continue
+    name="${d##*/}"
+    [ "$name" = "$aktuell" ] || inaktiv+=("$name")
+  done
+  [ "${#inaktiv[@]}" -gt 0 ] || return 0
+  while IFS= read -r name; do
+    [ -n "$name" ] || continue
+    log "entferne Release-Eintrag $name"
+    rm -f "${RELEASES:?}/$name"
+  done < <(all_but_newest $((KEEP_RELEASES - 1)) "${inaktiv[@]}")
+}
+
+# ---------- .env des Stacks ----------
+# env_digest — Digest aus der Zeile DIGEST_VAR in <STACK>/.env, sonst leer.
+env_digest() {
+  [ -f "$STACK/.env" ] || return 0
+  sed -n "s/^$DIGEST_VAR=//p" "$STACK/.env" | tail -n 1
+}
+
+# env_mit <digest> <datei> — schreibt <STACK>/.env mit neuer Zeile DIGEST_VAR nach <datei>.
+# Alle anderen Zeilen bleiben, auch Kommentare. Fehlt die Zeile, kommt sie ans Ende.
+env_mit() {
+  local digest="$1" ziel="$2"
+  if [ -f "$STACK/.env" ]; then
+    awk -v var="$DIGEST_VAR" -v wert="$digest" '
+      index($0, var "=") == 1 { if (!fertig) print var "=" wert; fertig = 1; next }
+      { print }
+      END { if (!fertig) print var "=" wert }
+    ' "$STACK/.env" >"$ziel"
+  else
+    printf '%s=%s\n' "$DIGEST_VAR" "$digest" >"$ziel"
+  fi
+}
+
+# env_setzen <digest> — tauscht <STACK>/.env atomar. Ein Abbruch lässt die alte Datei stehen.
+env_setzen() {
+  local tmp
+  tmp="$(mktemp "$STACK/.env.deploy.XXXXXX")"
+  env_mit "$1" "$tmp"
+  if [ -f "$STACK/.env" ]; then chmod --reference="$STACK/.env" "$tmp" 2>/dev/null || chmod 600 "$tmp"; fi
+  mv -f "$tmp" "$STACK/.env"
+}
+
+# ---------- Container ----------
+# container_info <dienst> — "status health image" des Containers, leer, wenn keiner läuft.
+# health ist "-", wenn das Image keinen Healthcheck hat.
+container_info() {
+  local cid
+  cid="$(compose ps -q "$1" | head -n 1)"
+  [ -n "$cid" ] || return 0
+  docker inspect "$cid" | python3 -c '
+import json, sys
+d = json.load(sys.stdin)[0]
+st = d.get("State") or {}
+h = (st.get("Health") or {}).get("Status") or "-"
+print(st.get("Status", "?"), h, (d.get("Config") or {}).get("Image", "?"))
+'
+}
+
+# health_warten <dienst…> — wartet je Dienst bis HEALTH_TIMEOUT auf healthy.
+# Ohne Healthcheck reicht running, mit Warnung: running heisst nur, dass der Prozess lebt.
+health_warten() {
+  local svc info status health ende
+  for svc in "$@"; do
+    ende=$((SECONDS + HEALTH_TIMEOUT))
+    while :; do
+      info="$(container_info "$svc")"
+      read -r status health _ <<<"$info"
+      if [ -n "$info" ] && [ "$health" = - ] && [ "$status" = running ]; then
+        warn "$svc läuft, aber das Image hat kein Healthcheck. running heisst nur: der Prozess lebt."
+        break
+      fi
+      if [ "$health" = healthy ]; then
+        ok "$svc healthy"
+        break
+      fi
+      if [ "$SECONDS" -ge "$ende" ]; then
+        die "$svc wird nicht healthy (${status:-läuft nicht}, ${health:-?}) nach $HEALTH_TIMEOUT s. Logs: docker compose logs --tail 50 $svc"
+      fi
+      sleep "$HEALTH_INTERVALL"
+    done
+  done
+}
+
+# digest_pruefen <digest> <dienst…> — läuft in jedem Dienst genau dieses Image?
+# Meist hat sonst jemand parallel deployt (mcp-stack, Stufe 6).
+digest_pruefen() {
+  local digest="$1" svc info image
+  shift
+  for svc in "$@"; do
+    info="$(container_info "$svc")"
+    image="${info##* }"
+    [ "${image##*@}" = "$digest" ] ||
+      die "$svc läuft nicht auf $digest, sondern auf ${image:-nichts}. Läuft parallel ein anderer Deploy?"
+  done
+  ok "alle Dienste laufen auf $digest"
 }
 
 # ==================================================================================
@@ -215,6 +341,110 @@ print(" ".join(sorted(treffer)))
   printf '%s\n' "$liste"
 }
 
+
+cmd_digest_laufend() { env_digest; }
+
+cmd_stage() {
+  local id="$1" digest="$2" tmp dienste
+  release_id_pruefen "$id"
+  dienste="$(cmd_dienste)"
+  tmp="$(mktemp "$STACK/.env.stage.XXXXXX")"
+  env_mit "$digest" "$tmp"
+  # shellcheck disable=SC2086 # dienste ist eine Liste von Namen.
+  if ! compose --env-file "$tmp" pull $dienste; then
+    rm -f "$tmp"
+    die "docker compose pull mit $digest fehlgeschlagen. Die laufenden Container sind unverändert."
+  fi
+  rm -f "$tmp"
+  ok "Stage $id: $dienste auf $digest gezogen"
+}
+
+cmd_pruefung() {
+  local id="$1" tmp
+  release_id_pruefen "$id"
+  mkdir -p "$RELEASES"
+  [ ! -e "$RELEASES/$id" ] || die "Release $id liegt schon auf der Box"
+  tmp="$RELEASES/.$id.neu"
+  cat >"$tmp"
+  [ "$(sed -n 's/^release=//p' "$tmp")" = "$id" ] || {
+    rm -f "$tmp"
+    die "Release-Eintrag passt nicht zu $id"
+  }
+  [[ "$(sed -n 's/^digest=//p' "$tmp")" =~ ^sha256:[0-9a-f]{64}$ ]] || {
+    rm -f "$tmp"
+    die "Release-Eintrag $id hat keinen gültigen Digest"
+  }
+  mv "$tmp" "$RELEASES/$id"
+  ok "Prüfung $id OK"
+}
+
+cmd_verwerfen() {
+  local id="$1"
+  [ "$(laufend)" != "$id" ] || return 0
+  if [ -f "$IMG_STATE/umschalten" ] && [ "$(sed -n 's/^neu=//p' "$IMG_STATE/umschalten")" = "$id" ]; then
+    return 0
+  fi
+  if [ -f "$RELEASES/$id" ]; then
+    rm -f "${RELEASES:?}/$id"
+    warn "Release-Eintrag $id entfernt. Die laufenden Container sind unverändert."
+  fi
+}
+
+# vorher_anlegen — Läuft noch kein Release der Bibliothek, aber .env hat einen
+# Digest, wird dieser Stand zum Release <ts>-vorher. So hat der erste Deploy ein Rollback-Ziel.
+vorher_anlegen() {
+  local d id
+  d="$(env_digest)"
+  [ -n "$d" ] || return 0
+  id="$(date -u +%Y%m%d-%H%M%S)-vorher"
+  mkdir -p "$RELEASES"
+  printf 'release=%s\ncommit=\nimage=%s\ndigest=%s\numgebung=%s\nzeit=%s\nausloeser=Stand vor dem ersten Deploy der Bibliothek\ngate=\n' \
+    "$id" "$IMAGE" "$d" "$UMGEBUNG" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$RELEASES/$id"
+  printf '%s\n' "$id"
+}
+
+# umschalten_kern <id> — läuft in geschuetzt, mit Ausgabe in die Logdatei.
+umschalten_kern() {
+  local id="$1" alt digest dienste
+  digest="$(release_feld "$id" digest)"
+  dienste="$(cmd_dienste)"
+  alt="$(laufend)"
+  [ -n "$alt" ] || alt="$(vorher_anlegen)"
+  printf 'neu=%s\nalt=%s\n' "$id" "$alt" >"$IMG_STATE/umschalten"
+  export DEPLOY_REF="$IMAGE@$digest"
+  hook QUIESCE_CMD "$STACK"
+  env_setzen "$digest"
+  # shellcheck disable=SC2086 # dienste ist eine Liste von Namen.
+  compose up -d $dienste
+  log "Umschalten: $dienste laufen jetzt mit $digest, vorher ${alt:-nichts}"
+  hook MIGRATE_CMD "$STACK" || die "MIGRATE_CMD fehlgeschlagen. Rollback: bin/deploy rollback $UMGEBUNG ${alt:-} --with-db"
+  # shellcheck disable=SC2086
+  health_warten $dienste
+  # shellcheck disable=SC2086
+  digest_pruefen "$digest" $dienste
+  hook RESUME_CMD "$STACK" || warn "RESUME_CMD fehlgeschlagen"
+  hook NACH_UP_CMD "$STACK" || warn "NACH_UP_CMD fehlgeschlagen"
+  # vorher-davor hält den alten Wert. Ein Auto-Rollback stellt ihn wieder her.
+  if [ -f "$IMG_STATE/vorher" ]; then cp "$IMG_STATE/vorher" "$IMG_STATE/vorher-davor"; else rm -f "$IMG_STATE/vorher-davor"; fi
+  printf '%s\n' "$alt" >"$IMG_STATE/vorher"
+  printf '%s\n' "$id" >"$IMG_STATE/aktuell"
+  rm -f "$IMG_STATE/umschalten"
+  releases_aufraeumen
+  ok "Umschalten fertig: $id"
+}
+
+cmd_umschalten() {
+  release_id_pruefen "$1"
+  [ -f "$RELEASES/$1" ] || die "Release-Eintrag $1 fehlt"
+  DEPLOY_RELEASE="$1"
+  geschuetzt umschalten_kern "$1"
+}
+
+cmd_vorher() {
+  [ -f "$IMG_STATE/vorher" ] || return 0
+  head -n 1 "$IMG_STATE/vorher"
+}
+
 # ==================================================================================
 # Per source geladen: nur Funktionen definieren, nichts ausführen.
 [ "${BASH_SOURCE[0]}" = "$0" ] || return 0
@@ -229,7 +459,7 @@ umgebung_setzen "$UMGEBUNG"
 befehl="${1:-}"
 shift || true
 case "$befehl" in
-  preflight | sperren | freigeben | werkzeug_weg | artefakt | dienste)
+  preflight | sperren | freigeben | werkzeug_weg | artefakt | dienste | digest_laufend | stage | pruefung | verwerfen | umschalten | vorher)
     "cmd_$befehl" "$@"
     ;;
   *) die "unbekannter Befehl auf der Box: '$befehl'" ;;
