@@ -88,7 +88,6 @@ export async function fixture(opt = {}) {
 
   /** @type {Record<string, string>} */
   const conf = {
-    PROJEKT: 'testprojekt',
     UMSCHALTEN: umschalten,
     STAGING_ZIEL: 'lokal',
     STAGING_BASIS: basis,

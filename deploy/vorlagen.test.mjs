@@ -1,0 +1,308 @@
+// Prüft die Vorlagen für ein Repo (bin-deploy, deploy.conf, deploy.yml) und
+// wacht darüber, dass deploy/ keine echten Ziele nennt. quality ist öffentlich.
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, relative } from 'node:path'
+import { afterEach, test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+
+const DEPLOY = fileURLToPath(new URL('.', import.meta.url))
+const VORLAGEN = join(DEPLOY, 'vorlagen')
+const WORKFLOW = readFileSync(join(VORLAGEN, 'deploy.yml'), 'utf8')
+const SHA = '117883c095373dd8e53bdab0c729cbc88cc2132c'
+
+/** @type {string[]} */
+const tempDirs = []
+afterEach(() => {
+  for (const d of tempDirs.splice(0)) rmSync(d, { recursive: true, force: true })
+})
+function temp() {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'deploy-vorlagen-')))
+  tempDirs.push(dir)
+  return dir
+}
+
+// ---------- deploy.yml ----------
+
+/**
+ * Der run-Block eines Schritts, ohne Einrückung.
+ * @param {string} name
+ */
+function runBlock(name) {
+  const lines = WORKFLOW.split('\n')
+  const start = lines.findIndex((l) => l.trim() === `- name: ${name}`)
+  assert.notEqual(start, -1, `kein Schritt «${name}»`)
+  const runAt = lines.findIndex((l, i) => i > start && /^\s*run: \|\s*$/.test(l))
+  assert.notEqual(runAt, -1, `Schritt «${name}» ohne run-Block`)
+  const lead = (/** @type {string} */ l) => l.length - l.trimStart().length
+  const tiefe = lead(lines[runAt] ?? '')
+  /** @type {string[]} */
+  const block = []
+  for (const l of lines.slice(runAt + 1)) {
+    if (l.trim() !== '' && lead(l) <= tiefe) break
+    block.push(l)
+  }
+  const indent = Math.min(...block.filter((l) => l.trim()).map(lead))
+  return block.map((l) => l.slice(indent)).join('\n')
+}
+
+test('deploy.yml hat nur den Auslöser workflow_dispatch', () => {
+  const on = WORKFLOW.split('\n').findIndex((l) => l === 'on:')
+  assert.notEqual(on, -1)
+  /** @type {string[]} */
+  const ausloeser = []
+  for (const l of WORKFLOW.split('\n').slice(on + 1)) {
+    if (/^\S/.test(l)) break
+    const m = l.match(/^ {2}([a-z_]+):/)
+    if (m?.[1]) ausloeser.push(m[1])
+  }
+  assert.deepEqual(ausloeser, ['workflow_dispatch'])
+})
+
+test('deploy.yml: runs-on ist [self-hosted, deploy] in jedem Job', () => {
+  const runsOn = WORKFLOW.split('\n').filter((l) => /^\s*runs-on:/.test(l))
+  assert.ok(runsOn.length > 0)
+  for (const l of runsOn) assert.equal(l.trim(), 'runs-on: [self-hosted, deploy]')
+})
+
+test('deploy.yml hat die Eingaben umgebung, aktion und bestaetigung', () => {
+  for (const name of ['umgebung', 'aktion', 'bestaetigung', 'release', 'mit_db']) {
+    assert.match(WORKFLOW, new RegExp(`^ {6}${name}:$`, 'm'), name)
+  }
+})
+
+test('deploy.yml nutzt kein ssh-keyscan und keine Secrets mit Schlüsseln', () => {
+  assert.doesNotMatch(WORKFLOW, /ssh-keyscan/)
+  assert.doesNotMatch(WORKFLOW, /secrets\./)
+})
+
+/**
+ * @param {Record<string, string>} env
+ */
+function bestaetigung(env) {
+  return spawnSync('bash', ['-c', runBlock('Bestätigung prüfen')], {
+    env: { PATH: process.env.PATH ?? '/usr/bin:/bin', ...env },
+    encoding: 'utf8',
+  })
+}
+
+test('production ohne bestaetigung=production bricht ab', () => {
+  const r = bestaetigung({
+    UMGEBUNG: 'production',
+    AKTION: 'deploy',
+    BESTAETIGUNG: '',
+    MIT_DB: 'false',
+  })
+  assert.equal(r.status, 1)
+  assert.match(r.stdout + r.stderr, /production/)
+})
+
+test('production mit bestaetigung=production läuft', () => {
+  const r = bestaetigung({
+    UMGEBUNG: 'production',
+    AKTION: 'deploy',
+    BESTAETIGUNG: 'production',
+    MIT_DB: 'false',
+  })
+  assert.equal(r.status, 0, r.stderr)
+})
+
+test('staging braucht keine Bestätigung', () => {
+  const r = bestaetigung({
+    UMGEBUNG: 'staging',
+    AKTION: 'deploy',
+    BESTAETIGUNG: '',
+    MIT_DB: 'false',
+  })
+  assert.equal(r.status, 0, r.stderr)
+})
+
+test('mit_db verlangt bestaetigung=<umgebung>-mit-db', () => {
+  const nein = bestaetigung({
+    UMGEBUNG: 'production',
+    AKTION: 'rollback',
+    BESTAETIGUNG: 'production',
+    MIT_DB: 'true',
+  })
+  assert.equal(nein.status, 1)
+  assert.match(nein.stdout + nein.stderr, /Alle Daten seit dem Deploy gehen verloren/)
+  const ja = bestaetigung({
+    UMGEBUNG: 'production',
+    AKTION: 'rollback',
+    BESTAETIGUNG: 'production-mit-db',
+    MIT_DB: 'true',
+  })
+  assert.equal(ja.status, 0, ja.stderr)
+})
+
+// ---------- bin-deploy ----------
+
+/**
+ * Ein Repo mit Lockfile und ein Fake-curl, das ein GitHub-Archiv liefert.
+ * @param {{ lock: 'composer' | 'npm', ref?: string, vendor?: boolean }} opt
+ */
+function binDeployFixture(opt) {
+  const dir = temp()
+  const repo = join(dir, 'repo')
+  const bin = join(dir, 'bin')
+  const cache = join(dir, 'cache')
+  mkdirSync(join(repo, 'bin'), { recursive: true })
+  mkdirSync(bin)
+  const ref = opt.ref ?? SHA
+  if (opt.lock === 'composer') {
+    writeFileSync(
+      join(repo, 'composer.lock'),
+      JSON.stringify({
+        packages: [],
+        'packages-dev': [{ name: 'standout/quality', source: { reference: ref } }],
+      }),
+    )
+  } else {
+    writeFileSync(
+      join(repo, 'package-lock.json'),
+      JSON.stringify({
+        packages: {
+          'node_modules/@standout/quality': {
+            resolved: `git+ssh://git@github.com/klarplan/quality.git#${ref}`,
+          },
+        },
+      }),
+    )
+  }
+  const fakeDeploy = '#!/usr/bin/env bash\necho "fake deploy $*"\n'
+  if (opt.vendor) {
+    const v = join(repo, 'vendor', 'standout', 'quality', 'deploy', 'verzeichnis')
+    mkdirSync(v, { recursive: true })
+    writeFileSync(join(v, 'deploy.sh'), fakeDeploy.replace('fake', 'vendor'))
+  }
+  // Archiv wie bei GitHub: oberstes Verzeichnis quality-<sha>/.
+  const quelle = join(dir, 'archiv', `quality-${ref}`, 'deploy', 'verzeichnis')
+  mkdirSync(quelle, { recursive: true })
+  writeFileSync(join(quelle, 'deploy.sh'), fakeDeploy)
+  const tarball = join(dir, 'archiv.tar.gz')
+  spawnSync('tar', ['-czf', tarball, '-C', join(dir, 'archiv'), `quality-${ref}`])
+  const curlLog = join(dir, 'curl.log')
+  writeFileSync(
+    join(bin, 'curl'),
+    [
+      '#!/usr/bin/env bash',
+      `echo "$@" >> '${curlLog}'`,
+      'out=""; while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift ;; esac; shift; done',
+      `cp '${tarball}' "$out"`,
+      '',
+    ].join('\n'),
+  )
+  chmodSync(join(bin, 'curl'), 0o755)
+  writeFileSync(join(repo, 'bin', 'deploy'), readFileSync(join(VORLAGEN, 'bin-deploy')))
+  chmodSync(join(repo, 'bin', 'deploy'), 0o755)
+  /** @param {string[]} args */
+  const run = (args) =>
+    spawnSync(join(repo, 'bin', 'deploy'), args, {
+      cwd: repo,
+      env: {
+        PATH: `${bin}:${process.env.PATH ?? '/usr/bin:/bin'}`,
+        HOME: dir,
+        XDG_CACHE_HOME: cache,
+      },
+      encoding: 'utf8',
+    })
+  return { run, curlLog, readCurl: () => readFileSync(curlLog, 'utf8') }
+}
+
+test('bin-deploy lädt die Bibliothek zur SHA aus composer.lock', () => {
+  const f = binDeployFixture({ lock: 'composer' })
+  const r = f.run(['status', 'staging'])
+  assert.equal(r.status, 0, r.stderr)
+  assert.match(r.stdout, /^fake deploy status staging$/m)
+  assert.match(
+    f.readCurl(),
+    new RegExp(`https://github.com/klarplan/quality/archive/${SHA}.tar.gz`),
+  )
+})
+
+test('bin-deploy liest die SHA auch aus package-lock.json', () => {
+  const f = binDeployFixture({ lock: 'npm' })
+  const r = f.run(['check', 'production'])
+  assert.equal(r.status, 0, r.stderr)
+  assert.match(r.stdout, /^fake deploy check production$/m)
+})
+
+test('bin-deploy lehnt eine SHA mit falschem Format ab', () => {
+  const f = binDeployFixture({ lock: 'composer', ref: 'main' })
+  const r = f.run(['status', 'staging'])
+  assert.equal(r.status, 1)
+  assert.match(r.stderr, /SHA/)
+})
+
+test('bin-deploy nimmt vendor/standout/quality, wenn es da ist', () => {
+  const f = binDeployFixture({ lock: 'composer', vendor: true })
+  const r = f.run(['status', 'staging'])
+  assert.equal(r.status, 0, r.stderr)
+  assert.match(r.stdout, /^vendor deploy status staging$/m)
+  assert.throws(() => f.readCurl())
+})
+
+// ---------- deploy.conf ----------
+
+test('deploy.conf-Vorlage lädt für beide Umgebungen ohne Fehler', () => {
+  for (const umgebung of ['staging', 'production']) {
+    const r = spawnSync(
+      'bash',
+      [
+        '-c',
+        `. "$1"; . "$2"; umgebung_setzen ${umgebung}; echo "$BASIS|$LIVE|$KEEP_RELEASES"`,
+        'x',
+        join(DEPLOY, 'verzeichnis', 'remote.sh'),
+        join(VORLAGEN, 'deploy.conf'),
+      ],
+      { encoding: 'utf8' },
+    )
+    assert.equal(r.status, 0, r.stderr)
+    assert.match(r.stdout, /\|5$/m)
+  }
+})
+
+// ---------- Wächter ----------
+
+/** @param {string} dir @returns {string[]} */
+function dateien(dir) {
+  return readdirSync(dir).flatMap((n) => {
+    const p = join(dir, n)
+    return statSync(p).isDirectory() ? dateien(p) : [p]
+  })
+}
+
+test('deploy/ enthält keine IPv4-Adresse und keinen Login eines Ziels', () => {
+  const erlaubt = /@(example\.test|standout\.invalid|github\.com)\b/
+  for (const f of dateien(DEPLOY)) {
+    const text = readFileSync(f, 'utf8')
+    const name = relative(DEPLOY, f)
+    assert.doesNotMatch(text, /\b\d{1,3}(\.\d{1,3}){3}\b/, `${name} enthält eine IPv4-Adresse`)
+    for (const m of text.matchAll(/\b[a-z0-9_-]+@[a-z0-9-]+\.[a-z0-9.-]+\b/gi)) {
+      assert.match(m[0], erlaubt, `${name} enthält einen Login: ${m[0]}`)
+    }
+  }
+})
+
+test('die Bibliothek nutzt kein ssh -t, kein ssh-keyscan und keine Host-Key-Optionen', () => {
+  for (const f of dateien(DEPLOY).filter((p) => !p.endsWith('.test.mjs'))) {
+    const text = readFileSync(f, 'utf8')
+    const name = relative(DEPLOY, f)
+    assert.doesNotMatch(text, /ssh-keyscan/, name)
+    assert.doesNotMatch(text, /ssh\s+(-\S+\s+)*-t\b/, name)
+    assert.doesNotMatch(text, /StrictHostKeyChecking|UserKnownHostsFile/, name)
+    assert.doesNotMatch(text, /read\s+-r?p/, `${name}: keine interaktive Rückfrage`)
+  }
+})

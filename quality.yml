@@ -13,6 +13,8 @@ tamper:
     - lib/audit.test.mjs
     # Beispiel-Workflows sind Vorlagen zum Kopieren, keine aktive CI-Konfiguration.
     - examples/
+    # Die Deploy-Vorlagen ebenso: deploy.yml, deploy.conf und bin-deploy kopiert ein Repo.
+    - deploy/vorlagen/
 
 components:
   - { path: '.', stack: node-ts, required: [fmt, lint, types, test] }
