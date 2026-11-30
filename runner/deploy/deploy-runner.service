@@ -1,0 +1,19 @@
+[Unit]
+Description=Ephemerer GitHub-Runner für Deploys (standout-ch, Label deploy)
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/etc/deploy-runner/app.env
+ConditionPathExists=/etc/deploy-runner/app.pem
+
+[Service]
+Type=simple
+User=root
+ExecStart=/opt/deploy-runner/runner-loop.sh
+# Ein Runner nimmt genau einen Job. Danach startet systemd einen neuen.
+Restart=always
+RestartSec=10
+KillMode=control-group
+TimeoutStopSec=60
+
+[Install]
+WantedBy=multi-user.target
