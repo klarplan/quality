@@ -16,11 +16,11 @@ Grenzen: kein Deploy, keine Änderung auf der Box, keine Hosts/Logins im Repo.
 Kernpunkt: Die Bibliothek baut kein Image. Sie verlangt nur `ghcr.io/<owner>/<image>:<sha>` mit Label
 `org.opencontainers.image.revision=<sha>`. Der Ort des Builds blockiert Schritt 3a darum nicht.
 
-| Weg | Trade-off |
-|---|---|
-| A: Build-Workflow je Repo auf `ubuntu-latest`, Auslöser Push auf `main` (Muster `adboard-build.yml` ohne Deploy-Job) | kein eigener Server, x86 nativ, GHA-Cache; verbraucht Actions-Minuten (Free-Plan, 2000/Monat, Überlauf am 18.08.2026) |
-| B: Build-Job auf `quality-runner` | Docker ist dort; aber derselbe Host führt PR-Code mit `NOPASSWD:ALL` aus und könnte Build-Cache oder Daemon vergiften. Der Standard hat den Host für Schlüssel aus genau diesem Grund verworfen. |
-| C: Rootless BuildKit auf `deploy-runner` | ein Ort, kein root; aber 1 vCPU/2 GB, webpack hat dort schon OOM ausgelöst. Bräuchte CPX22. |
+| Weg                                                                                                                  | Trade-off                                                                                                                                                                                        |
+| -------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| A: Build-Workflow je Repo auf `ubuntu-latest`, Auslöser Push auf `main` (Muster `adboard-build.yml` ohne Deploy-Job) | kein eigener Server, x86 nativ, GHA-Cache; verbraucht Actions-Minuten (Free-Plan, 2000/Monat, Überlauf am 18.08.2026)                                                                            |
+| B: Build-Job auf `quality-runner`                                                                                    | Docker ist dort; aber derselbe Host führt PR-Code mit `NOPASSWD:ALL` aus und könnte Build-Cache oder Daemon vergiften. Der Standard hat den Host für Schlüssel aus genau diesem Grund verworfen. |
+| C: Rootless BuildKit auf `deploy-runner`                                                                             | ein Ort, kein root; aber 1 vCPU/2 GB, webpack hat dort schon OOM ausgelöst. Bräuchte CPX22.                                                                                                      |
 
 Empfehlung: **A**. Der Build-Job steht in `deploy.required_checks`. So wartet das Gate (`deploy-check --wait 900`) auch auf das Image.
 Unsicher: Den heutigen Minutenverbrauch der Org habe ich nicht gemessen. Schritt 3 misst ihn vor dem Einschalten.
@@ -47,20 +47,20 @@ Geänderte Vorlagen:
 
 ## `deploy.conf` (Profil Image)
 
-| Schlüssel | Bedeutung |
-|---|---|
-| `PROFIL=image` | wählt die Bibliothek |
-| `<UMG>_ZIEL`, `<UMG>_STACK`, `<UMG>_URL` | SSH-Alias, Compose-Ordner auf der Box, Adresse für den Smoke-Test |
-| `IMAGE` | `ghcr.io/standout-ch/<name>` |
-| `DIGEST_VAR` | Variable in `<STACK>/.env`, die Compose liest (z. B. `ADBOARD_DIGEST`). Die Bibliothek ersetzt atomar nur diese Zeile. |
-| `COMPOSE_LOKAL` | optional: Compose-Datei im Repo; Preflight vergleicht sie per md5 mit der Box (Lehre mcp-stack 05.11.2026) |
-| `HEALTH_TIMEOUT` | Standard 120 s |
-| `KEEP_RELEASES`, `KEEP_BACKUPS` | Standard 5 |
-| `DB_DUMP_CMD`, `DB_DUMP_ENDE`, `DB_RESTORE_CMD` | Dump nach stdout; Ende-Text: Postgres `PostgreSQL database dump complete`, MySQL `Dump completed` |
-| `MIGRATIONS_CMD` | gibt Zahl anstehender Migrationen aus; sieht `DEPLOY_REF=<image>@<digest>`. Leer mit DB → Dump immer. |
-| `MIGRATE_CMD` | optional nach `up -d` (adboard migriert beim Start, dann leer) |
-| `QUIESCE_CMD`, `RESUME_CMD`, `NACH_UP_CMD` | Hooks; z. B. Log-Archiv (mcp-stack), Nachzieh-Sync (adboard) |
-| `SMOKE_CHECKS` | wie Verzeichnis |
+| Schlüssel                                       | Bedeutung                                                                                                              |
+| ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `PROFIL=image`                                  | wählt die Bibliothek                                                                                                   |
+| `<UMG>_ZIEL`, `<UMG>_STACK`, `<UMG>_URL`        | SSH-Alias, Compose-Ordner auf der Box, Adresse für den Smoke-Test                                                      |
+| `IMAGE`                                         | `ghcr.io/standout-ch/<name>`                                                                                           |
+| `DIGEST_VAR`                                    | Variable in `<STACK>/.env`, die Compose liest (z. B. `ADBOARD_DIGEST`). Die Bibliothek ersetzt atomar nur diese Zeile. |
+| `COMPOSE_LOKAL`                                 | optional: Compose-Datei im Repo; Preflight vergleicht sie per md5 mit der Box (Lehre mcp-stack 05.11.2026)             |
+| `HEALTH_TIMEOUT`                                | Standard 120 s                                                                                                         |
+| `KEEP_RELEASES`, `KEEP_BACKUPS`                 | Standard 5                                                                                                             |
+| `DB_DUMP_CMD`, `DB_DUMP_ENDE`, `DB_RESTORE_CMD` | Dump nach stdout; Ende-Text: Postgres `PostgreSQL database dump complete`, MySQL `Dump completed`                      |
+| `MIGRATIONS_CMD`                                | gibt Zahl anstehender Migrationen aus; sieht `DEPLOY_REF=<image>@<digest>`. Leer mit DB → Dump immer.                  |
+| `MIGRATE_CMD`                                   | optional nach `up -d` (adboard migriert beim Start, dann leer)                                                         |
+| `QUIESCE_CMD`, `RESUME_CMD`, `NACH_UP_CMD`      | Hooks; z. B. Log-Archiv (mcp-stack), Nachzieh-Sync (adboard)                                                           |
+| `SMOKE_CHECKS`                                  | wie Verzeichnis                                                                                                        |
 
 Die Dienste kommen aus `docker compose config` auf der Box (alle Dienste mit diesem Image), nie aus einer Liste. Lehre aus `meta-scheduler` am 18.08.2026.
 
@@ -94,6 +94,7 @@ Der Fake führt ein Aufrufprotokoll. Er liest «Registry» (Tag → Digest, Labe
 Der HTTP-Server des Smoke-Tests antwortet je nach Digest in `.env` mit 200 oder 500.
 
 Fälle:
+
 - Preflight: schmutziger Baum, HEAD ≠ origin/main, wenig Speicher, Compose-md5 weicht ab.
 - Gate rot → Box unverändert.
 - Image fehlt in GHCR; Label revision falsch → Abbruch vor dem Start.
