@@ -20,6 +20,8 @@
 #   vorher             ID des vorigen Release (leer, wenn es keines gibt).
 #   migrationen <id> <digest>  Zahl anstehender Migrationen (-1 = unbekannt).
 #   backup <id>        DB-Dump nach backups/<id>/db.sql.gz, auf Vollständigkeit geprüft.
+#   rollback [<id>] [--with-db] [--auto]   Digest aus releases/<id> starten, optional mit Dump.
+#   status             laufendes Release, Container, Releases, Backups, Zustand, Platz.
 set -euo pipefail
 
 # Gemeinsame Ziel-Seite. Im Lauf-Verzeichnis liegt ziel.sh neben remote.sh,
@@ -502,6 +504,120 @@ cmd_vorher() {
   head -n 1 "$IMG_STATE/vorher"
 }
 
+# dump_fuer <id> — der jüngste Dump, der entstand, während <id> lief. Das ist der
+# Stand direkt vor dem Deploy, der <id> abgelöst hat.
+dump_fuer() {
+  local d treffer=""
+  for d in "$BACKUPS"/*; do
+    [ -f "$d/db.sql.gz" ] && [ -f "$d/live" ] || continue
+    if [ "$(head -n 1 "$d/live")" = "$1" ]; then treffer="$d/db.sql.gz"; fi
+  done
+  printf '%s' "$treffer"
+}
+
+# rollback_kern <id> <with_db> <dump> <auto> <halb> — läuft in geschuetzt.
+# halb=1: Ein Umschalten brach ab. vorher ist dann noch richtig und bleibt.
+rollback_kern() {
+  local id="$1" with_db="$2" dump="$3" auto="$4" halb="$5" aktuell digest dienste
+  digest="$(release_feld "$id" digest)"
+  dienste="$(cmd_dienste)"
+  aktuell="$(laufend)"
+  printf 'neu=%s\nalt=%s\n' "$id" "$aktuell" >"$IMG_STATE/umschalten"
+  export DEPLOY_REF="$IMAGE@$digest"
+  hook QUIESCE_CMD "$STACK"
+  env_setzen "$digest"
+  # Ein älterer Digest liegt vielleicht nicht mehr auf der Box. pull holt ihn aus GHCR.
+  # shellcheck disable=SC2086 # dienste ist eine Liste von Namen.
+  compose pull $dienste || die "docker compose pull mit $digest fehlgeschlagen. Liegt das Image noch in GHCR?"
+  # shellcheck disable=SC2086
+  compose up -d $dienste
+  log "Rollback: $dienste laufen jetzt mit $digest ($id)"
+  if [ "$with_db" = 1 ]; then
+    gzip -dc "$dump" | hook DB_RESTORE_CMD "$STACK" || die "DB-Restore aus $dump fehlgeschlagen"
+    log "DB aus $dump eingespielt"
+  fi
+  # shellcheck disable=SC2086
+  health_warten $dienste
+  # shellcheck disable=SC2086
+  digest_pruefen "$digest" $dienste
+  hook RESUME_CMD "$STACK" || warn "RESUME_CMD fehlgeschlagen"
+  hook NACH_UP_CMD "$STACK" || warn "NACH_UP_CMD fehlgeschlagen"
+  if [ "$halb" = 1 ]; then
+    :
+  elif [ "$auto" = 1 ]; then
+    # Das rote Release ist kein sinnvolles Ziel für den nächsten Rollback.
+    if [ -f "$IMG_STATE/vorher-davor" ]; then mv "$IMG_STATE/vorher-davor" "$IMG_STATE/vorher"; else rm -f "$IMG_STATE/vorher"; fi
+  else
+    printf '%s\n' "$aktuell" >"$IMG_STATE/vorher"
+  fi
+  printf '%s\n' "$id" >"$IMG_STATE/aktuell"
+  rm -f "$IMG_STATE/umschalten"
+  ok "Rollback fertig: $id läuft ($digest)"
+}
+
+cmd_rollback() {
+  local id="" with_db=0 auto=0 halb=0 dump="" a
+  for a in "$@"; do
+    case "$a" in
+      --with-db) with_db=1 ;;
+      --auto) auto=1 ;;
+      *) id="$a" ;;
+    esac
+  done
+  # Nach einem Abbruch im Umschalten ist das richtige Ziel das alte Release im Zustand.
+  if [ -f "$IMG_STATE/umschalten" ]; then
+    halb=1
+    [ -n "$id" ] || id="$(sed -n 's/^alt=//p' "$IMG_STATE/umschalten")"
+  fi
+  [ -n "$id" ] || id="$(cmd_vorher)"
+  [ -n "$id" ] || die "kein voriges Release für den Rollback"
+  release_id_pruefen "$id"
+  [ -f "$RELEASES/$id" ] || die "Release $id liegt nicht auf der Box (bin/deploy status zeigt die Liste)"
+  [[ "$(release_feld "$id" digest)" =~ ^sha256:[0-9a-f]{64}$ ]] || die "Release $id hat keinen gültigen Digest"
+  if [ "$halb" = 0 ] && [ "$id" = "$(laufend)" ]; then die "Release $id läuft schon"; fi
+  if [ "$with_db" = 1 ]; then
+    [ -n "${DB_RESTORE_CMD:-}" ] || die "keine DB konfiguriert: DB_RESTORE_CMD ist leer"
+    dump="$(dump_fuer "$id")"
+    [ -n "$dump" ] || die "kein Dump nach Release $id in $BACKUPS"
+  fi
+  DEPLOY_RELEASE="$id"
+  geschuetzt rollback_kern "$id" "$with_db" "$dump" "$auto" "$halb"
+}
+
+cmd_status() {
+  local aktuell d name svc info
+  aktuell="$(laufend)"
+  log "Stack: $STACK, Image: $IMAGE"
+  if [ -n "$aktuell" ]; then
+    log "läuft: $aktuell"
+    sed 's/^/      /' "$RELEASES/$aktuell"
+  else
+    log "läuft: kein Release der Bibliothek"
+  fi
+  log ".env: $DIGEST_VAR=$(env_digest)"
+  log "Container:"
+  for svc in $(cmd_dienste); do
+    info="$(container_info "$svc")"
+    log "  $svc: ${info:-läuft nicht}"
+  done
+  [ ! -f "$IMG_STATE/umschalten" ] || warn "offener Zustand: $(tr '\n' ' ' <"$IMG_STATE/umschalten")"
+  log "Releases:"
+  for d in "$RELEASES"/*; do
+    [ -f "$d" ] || continue
+    name="${d##*/}"
+    if [ "$name" = "$aktuell" ]; then
+      log "  $name $(release_feld "$name" digest) (läuft)"
+    else
+      log "  $name $(release_feld "$name" digest)"
+    fi
+  done
+  log "Backups:"
+  for d in "$BACKUPS"/*; do
+    if [ -e "$d" ]; then log "  ${d##*/}"; fi
+  done
+  log "Platz: $(df -Pk "$STACK" | awk 'NR==2{print int($4/1024)" MB frei"}')"
+}
+
 # ==================================================================================
 # Per source geladen: nur Funktionen definieren, nichts ausführen.
 [ "${BASH_SOURCE[0]}" = "$0" ] || return 0
@@ -516,7 +632,7 @@ umgebung_setzen "$UMGEBUNG"
 befehl="${1:-}"
 shift || true
 case "$befehl" in
-  preflight | sperren | freigeben | werkzeug_weg | artefakt | dienste | digest_laufend | stage | pruefung | verwerfen | umschalten | vorher | migrationen | backup)
+  preflight | sperren | freigeben | werkzeug_weg | artefakt | dienste | digest_laufend | stage | pruefung | verwerfen | umschalten | vorher | migrationen | backup | rollback | status)
     "cmd_$befehl" "$@"
     ;;
   *) die "unbekannter Befehl auf der Box: '$befehl'" ;;

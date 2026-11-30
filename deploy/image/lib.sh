@@ -94,6 +94,53 @@ release_manifest() {
   echo "gate=$(printf '%s' "${GATE_ZEILE:-}" | tr '\n' ' ')"
 }
 
+# ---------- Stufe 8: Auto-Rollback ----------
+# auto_rollback <grund> — nach rotem Umschalten oder rotem Smoke-Test zurück auf den
+# vorigen Digest. Endet immer mit Exit 1.
+auto_rollback() {
+  local migration=""
+  warn "$1. Auto-Rollback auf den vorigen Digest."
+  if [ -n "${MIGRATE_CMD:-}" ] || [ -n "${DB_DUMP_CMD:-}" ]; then
+    migration=" Eine Migration des neuen Image bleibt in der DB. Prüfe, ob der vorige Stand damit läuft. Sonst: bin/deploy rollback $UMGEBUNG <id> --with-db."
+  fi
+  ziel rollback --auto || die "Deploy $ID rot, und der Auto-Rollback ist gescheitert. Bitte sofort prüfen: bin/deploy status $UMGEBUNG.$migration"
+  if smoke; then
+    die "Deploy $ID rot. Auto-Rollback auf den vorigen Digest ist erfolgt.$migration"
+  fi
+  die "Deploy $ID rot. Auto-Rollback ist erfolgt, aber der Smoke-Test bleibt rot. Bitte prüfen.$migration"
+}
+
+# umschalten — Stufe 7 auf der Box. Code 255 kommt von ssh und heisst:
+# Verbindung weg. Jeder andere Code heisst: Das Umschalten ist rot zu Ende
+# (Health, Digest, compose). Dann folgt der Auto-Rollback. Bei 255 gilt: Das Umschalten läuft auf der Box vielleicht noch weiter.
+# Ein Rollback parallel dazu wäre ein zweiter Eingriff. Darum nur Abbruch.
+umschalten() {
+  step "Umschalten auf $ID"
+  local rc=0
+  ziel umschalten "$ID" || rc=$?
+  case "$rc" in
+    0) return 0 ;;
+    255) die "Verbindung zur Box im Umschalten verloren (Code $rc). Das Umschalten läuft dort vielleicht weiter. Prüfe mit bin/deploy status $UMGEBUNG, dann rollback oder DEPLOY_ZUSTAND_FREIGEBEN=1." ;;
+    *) auto_rollback "Umschalten rot (Code $rc: Health, Digest oder compose)" ;;
+  esac
+}
+
+# rollback_befehl — der Befehl rollback.
+rollback_befehl() {
+  if [ "$WITH_DB" = 1 ]; then
+    warn "rollback --with-db spielt den Dump von vor dem Deploy ein. Alle Daten seit dem Deploy gehen verloren."
+  fi
+  push_tools
+  sperren
+  local -a args=()
+  [ -z "${ARG_RELEASE:-}" ] || args+=("$ARG_RELEASE")
+  [ "$WITH_DB" = 1 ] && args+=(--with-db)
+  step "Rollback ${ARG_RELEASE:-auf den vorigen Digest}"
+  ziel rollback ${args[@]+"${args[@]}"}
+  smoke || die "Smoke-Test nach dem Rollback rot. Bitte prüfen."
+  ok "Rollback fertig"
+}
+
 # ---------- Sperre und Aufräumen ----------
 GESPERRT=0
 GEPUSHT=0
@@ -142,13 +189,18 @@ main() {
       step "Prüfung $ID"
       STAGE_ID="$ID"
       release_manifest | ziel pruefung "$ID"
-      step "Umschalten auf $ID"
-      ziel umschalten "$ID"
+      umschalten
       STAGE_ID=""
-      smoke || die "Smoke-Test rot"
+      smoke || auto_rollback "Smoke-Test rot"
       protokoll
       ok "Deploy fertig: $ID läuft auf $UMGEBUNG ($DIGEST)"
       ;;
-    *) die "$BEFEHL ist noch nicht umgesetzt" ;;
+    rollback)
+      rollback_befehl
+      ;;
+    status)
+      push_tools
+      ziel status
+      ;;
   esac
 }
