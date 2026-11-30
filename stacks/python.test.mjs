@@ -83,6 +83,8 @@ for (const verb of /** @type {const} */ (['fmt', 'lint', 'types', 'test'])) {
     const output = await failing(python[verb]?.(context(dir)))
     assert.match(output, /\.venv fehlt/)
     assert.match(output, /pip install -e \./)
+    // Eine Lücke im Setup, kein Befund zur Datei. Siehe --allow-setup-gaps.
+    assert.equal(python[verb]?.(context(dir))?.setupGap, true)
   })
 }
 

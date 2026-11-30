@@ -88,13 +88,16 @@ function offenerMerge(dir) {
 
 let sitzung = 0
 
-/** @param {string} dir */
-function stopHook(dir) {
+/**
+ * @param {string} dir
+ * @param {NodeJS.ProcessEnv} [env]
+ */
+function stopHook(dir, env = {}) {
   const input = JSON.stringify({ cwd: dir, session_id: `test-${process.pid}-${++sitzung}` })
   const r = spawnSync(process.execPath, [HOOK], {
     input,
     encoding: 'utf8',
-    env: { ...process.env, NO_COLOR: '1' },
+    env: { ...process.env, NO_COLOR: '1', ...env },
   })
   return { code: r.status, stderr: r.stderr }
 }
@@ -173,5 +176,43 @@ test('in einer Worker-Session prüft der Hook weiterhin', () => {
     assert.equal(code, 2, stderr)
   } finally {
     rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('ein Worktree vor worktree-setup.sh bleibt rot — post-edit schweigt, das Stop-Gate nicht', () => {
+  // Renés Entscheid vom 30.11.2026: post-edit lässt Setup-Lücken still
+  // durch. Gemeldet werden sie hier, einmal am Ende.
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'quality-stop-setup-')))
+  const bin = mkdtempSync(join(tmpdir(), 'quality-fake-ddev-'))
+  try {
+    git(['init', '-q', '-b', 'main'], dir)
+    git(['config', 'user.email', 'test@example.com'], dir)
+    git(['config', 'user.name', 'Test'], dir)
+    writeFileSync(
+      join(dir, 'quality.yml'),
+      'version: 1\nlevel: standard\nbaseline: false\ncomponents:\n  - { path: ".", stack: react-ts }\n',
+    )
+    writeFileSync(
+      join(dir, 'package.json'),
+      JSON.stringify({ name: 'app', devDependencies: { prettier: '^3.0.0' } }),
+    )
+    mkdirSync(join(dir, '.ddev'))
+    writeFileSync(join(dir, '.ddev', 'config.yaml'), 'name: haupt\n')
+    git(['add', '-A'], dir)
+    git(['commit', '-qm', 'Basis'], dir)
+    writeFileSync(join(dir, 'notiz.md'), '# Notiz\n')
+    writeFileSync(
+      join(bin, 'ddev'),
+      `#!/bin/sh\ncase "$1" in describe) printf '{"raw":{"status":"running","approot":"/anderer/checkout"}}\\n' ;; esac\n`,
+    )
+    chmodSync(join(bin, 'ddev'), 0o755)
+
+    const { code, stderr } = stopHook(dir, { PATH: `${bin}:${process.env.PATH}` })
+
+    assert.equal(code, 2, stderr)
+    assert.match(stderr, /node_modules fehlt/)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+    rmSync(bin, { recursive: true, force: true })
   }
 })

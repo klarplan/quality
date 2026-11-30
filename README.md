@@ -767,7 +767,7 @@ Release entsteht, steht unter [Release von quality](#release-von-quality).
 | PostToolUse | nach jedem Edit    | formatiert und lintet **die eine** geänderte Datei, meldet Fundstellen zurück                                                                                                                         |
 | Stop        | vor Task-Abschluss | führt `quality fast --check` aus und blockiert, solange etwas rot ist                                                                                                                                 |
 
-Drei Eigenschaften sind dabei wichtiger als die Hooks selbst:
+Vier Eigenschaften sind dabei wichtiger als die Hooks selbst:
 
 **Ohne `quality.yml` passiert nichts.** In Projekten ohne Gate beenden sich
 alle drei Hooks sofort mit 0. Das Plugin darf global installiert sein, ohne
@@ -778,6 +778,14 @@ dem Menschen zu berichten, statt weiterzubasteln — und lässt beim nächsten
 Versuch durch. Ein Gate, das endlos blockiert, verbrennt Kontext und provoziert
 genau die Umgehungen, die es verhindern soll. Ein Timeout lässt ebenfalls
 durch, weist aber darauf hin, dass der Stand ungeprüft ist.
+
+**Der PostToolUse-Hook schweigt bei Lücken im Setup.** Fehlt dem Checkout
+node_modules, vendor, .venv oder ein eigenes ddev-Projekt, betrifft das nicht
+die bearbeitete Datei. Ein Worktree vor `./worktree-setup.sh` meldete sonst
+nach jeder neuen Datei denselben Fehler. Der Hook ruft darum
+`quality fix --allow-setup-gaps` auf und lässt durch. Der Stop-Hook meldet die
+Lücke einmal am Ende. Eine Störung wie «ddev antwortet nicht» meldet der
+PostToolUse-Hook weiter sofort.
 
 **Der Stop-Hook ändert nichts und stört keine Integration.** Er formatiert
 nur prüfend; die Meldung nennt `quality fix` als Reparaturweg. In zwei Lagen

@@ -323,10 +323,13 @@ for (const verb of /** @type {const} */ (['fmt', 'lint', 'types', 'test', 'build
     const dir = uninstalled()
     t.after(() => rmSync(dir, { recursive: true, force: true }))
 
-    const { code, stderr } = runStep(reactTs[verb]?.(context(dir)))
+    const step = reactTs[verb]?.(context(dir))
+    const { code, stderr } = runStep(step)
     assert.equal(code, 1)
     assert.match(stderr, /node_modules fehlt/)
     assert.match(stderr, /npm ci/)
+    // Eine Lücke im Setup, kein Befund zur Datei. Siehe --allow-setup-gaps.
+    assert.equal(step?.setupGap, true)
   })
 }
 
@@ -1021,6 +1024,18 @@ for (const hang of /** @type {const} */ (['describe', 'ls'])) {
     assert.equal(asked.length, 1, asked.join('\n'))
   })
 }
+
+test('fmt: ddev hängt — das ist keine Lücke im Setup', (t) => {
+  // Review vom 16.11.2026: post-edit meldet «ddev antwortet nicht». Der
+  // Hook lässt nur Setup-Lücken still durch.
+  shortDdevBudget(t)
+  fakeDdev(t, 'running', { listing: CONTAINER_LISTING, hang: 'describe' })
+  const dir = containerOnly(t)
+
+  const step = reactTs.fmt?.(context(dir, { files: ['app.js'] }))
+  assert.equal(step?.unavailable, true)
+  assert.notEqual(step?.setupGap, true)
+})
 
 test('fmt: eine Warnzeile vor dem JSON von ddev describe stört die Erkennung nicht', (t) => {
   // Der pre-exec-Hook von rankscan-website schreibt vor das JSON eine Zeile.

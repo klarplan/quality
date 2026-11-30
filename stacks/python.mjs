@@ -140,6 +140,7 @@ function uninstalledStep(ctx, name) {
     name: `${name} (${ctx.component.path})`,
     ...failingCommand(
       `.venv fehlt (${ctx.component.path}).\nInstallieren mit:  ${installCommand(ctx.dir, requirements)}\n`,
+      { setupGap: true },
     ),
     cwd: ctx.dir,
   }

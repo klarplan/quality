@@ -81,6 +81,9 @@ Optionen
   --check         fix/fast: Formatierung nur prüfen, keine Datei ändern
                   ${c.dim('(task/full prüfen ohnehin nur)')}
   --quiet         Ausgabe der Werkzeuge unterdrücken, nur Zusammenfassung
+  --allow-setup-gaps
+                  fix: fehlt dem Checkout node_modules, vendor, .venv oder ein
+                  eigenes ddev-Projekt, bleibt der Lauf grün. Nutzt post-edit.
   --help          diese Hilfe
 
   ${c.dim('audit:')} --json           Bericht als JSON statt Markdown
@@ -548,7 +551,10 @@ async function runStage(stageName, options) {
     const label = options.only
       ? `quality ${stageName} --only ${options.only.join(',')}`
       : `quality ${stageName}`
-    code = summarize(results, { label: `${label} — ${config.level}` })
+    code = summarize(results, {
+      label: `${label} — ${config.level}`,
+      allowSetupGaps: options.allowSetupGaps,
+    })
   } else if (ohneDatei.length > 0) {
     process.stdout.write(
       c.dim(

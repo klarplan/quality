@@ -400,6 +400,8 @@ for (const verb of /** @type {const} */ (['fmt', 'types', 'test'])) {
     assert.equal(result.code, 1)
     assert.match(result.output, /vendor fehlt/)
     assert.match(result.output, /composer install/)
+    // Eine Lücke im Setup, kein Befund zur Datei. Siehe --allow-setup-gaps.
+    assert.equal(result.setupGap, true)
   })
 }
 

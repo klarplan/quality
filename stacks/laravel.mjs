@@ -61,7 +61,9 @@ function uninstalledStep(ctx, name) {
   const install = findDdevRoot(ctx.dir) ? 'ddev composer install' : 'composer install'
   return {
     name: `${name} (${ctx.component.path})`,
-    ...failingCommand(`vendor fehlt (${ctx.component.path}).\nInstallieren mit:  ${install}\n`),
+    ...failingCommand(`vendor fehlt (${ctx.component.path}).\nInstallieren mit:  ${install}\n`, {
+      setupGap: true,
+    }),
     cwd: ctx.dir,
   }
 }

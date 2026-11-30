@@ -96,7 +96,7 @@ function uninstalledStep(ctx, name) {
     : host
   return {
     name: `${name} (${ctx.component.path})`,
-    ...failingCommand(`node_modules fehlt (${ctx.component.path}).\n${how}`),
+    ...failingCommand(`node_modules fehlt (${ctx.component.path}).\n${how}`, { setupGap: true }),
     cwd: ctx.dir,
   }
 }
