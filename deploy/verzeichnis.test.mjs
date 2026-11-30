@@ -199,3 +199,106 @@ test('Stage verlinkt unveränderte Dateien hart auf die laufende Instanz', async
     statSync(join(f.basis, 'releases', alt, 'index.html')).ino,
   )
 })
+
+// ---------- Backup, Smoke-Test, Auto-Rollback, rollback ----------
+
+test('roter Smoke-Test schaltet automatisch zurück', async () => {
+  const f = await neu()
+  const r1 = await f.run(['deploy', 'production'])
+  assert.equal(r1.code, 0, r1.stderr)
+  const id1 = manifest(f.live).release
+  f.commit({ status: '500\n', 'index.html': 'kaputt\n' })
+  const r2 = await f.run(['deploy', 'production'])
+  assert.equal(r2.code, 1, r2.stderr)
+  assert.match(r2.stderr, /Auto-Rollback/)
+  assert.equal(manifest(f.live).release, id1)
+  assert.equal(readFileSync(join(f.live, 'index.html'), 'utf8'), 'v1\n')
+})
+
+test('roter Smoke-Test beim ersten Deploy meldet: kein voriges Release', async () => {
+  const f = await neu()
+  f.commit({ status: '500\n' })
+  const r = await f.run(['deploy', 'staging'])
+  assert.equal(r.code, 1, r.stderr)
+  assert.match(r.stderr, /kein voriges Release/)
+})
+
+test('rollback auf benanntes Release', async () => {
+  const f = await neu({ umschalten: 'mv' })
+  /** @type {string[]} */
+  const ids = []
+  for (let i = 1; i <= 3; i++) {
+    f.commit({ 'index.html': `v${i + 1}\n` })
+    const r = await f.run(['deploy', 'production'], { DEPLOY_TS: `20261130-12000${i}` })
+    assert.equal(r.code, 0, r.stderr)
+    ids.push(manifest(f.live).release ?? '')
+  }
+  const r = await f.run(['rollback', 'production', ids[0] ?? ''])
+  assert.equal(r.code, 0, r.stderr)
+  assert.equal(manifest(f.live).release, ids[0])
+  assert.equal(readFileSync(join(f.live, 'index.html'), 'utf8'), 'v2\n')
+})
+
+test('rollback ohne ID nimmt das vorige Release', async () => {
+  const f = await neu()
+  await f.run(['deploy', 'production'], { DEPLOY_TS: '20261130-120001' })
+  const id1 = manifest(f.live).release
+  f.commit({ 'index.html': 'v2\n' })
+  await f.run(['deploy', 'production'], { DEPLOY_TS: '20261130-120002' })
+  const r = await f.run(['rollback', 'production'])
+  assert.equal(r.code, 0, r.stderr)
+  assert.equal(manifest(f.live).release, id1)
+})
+
+test('rollback auf unbekannte ID bricht ab, Ziel unverändert', async () => {
+  const f = await neu()
+  await f.run(['deploy', 'production'])
+  const id = manifest(f.live).release
+  const r = await f.run(['rollback', 'production', '20990101-000000-abcdef0'])
+  assert.equal(r.code, 1, r.stderr)
+  assert.match(r.stderr, /20990101-000000-abcdef0/)
+  assert.equal(manifest(f.live).release, id)
+})
+
+test('Backup bricht ab bei unvollständigem Dump', async () => {
+  const f = await neu({ conf: { DB_DUMP_CMD: 'echo "-- nur ein Teil"' } })
+  const r = await f.run(['deploy', 'staging'])
+  assert.equal(r.code, 1, r.stderr)
+  assert.match(r.stderr, /Dump unvollständig/)
+  assert.equal(existsSync(f.live), false)
+})
+
+test('rollback --with-db warnt und spielt den Dump von vor dem Deploy ein', async () => {
+  const f = await neu({
+    conf: {
+      DB_DUMP_CMD: 'printf "stand vor %s\\n-- Dump completed\\n" "$DEPLOY_RELEASE"',
+      DB_RESTORE_CMD: 'cat > "$DEPLOY_BASIS/restore.sql"',
+    },
+  })
+  await f.run(['deploy', 'production'], { DEPLOY_TS: '20261130-120001' })
+  const id1 = manifest(f.live).release ?? ''
+  f.commit({ 'index.html': 'v2\n' })
+  await f.run(['deploy', 'production'], { DEPLOY_TS: '20261130-120002' })
+  const id2 = manifest(f.live).release ?? ''
+  const r = await f.run(['rollback', 'production', id1, '--with-db'])
+  assert.equal(r.code, 0, r.stderr)
+  assert.match(r.stderr, /Alle Daten seit dem Deploy gehen verloren/)
+  assert.equal(manifest(f.live).release, id1)
+  assert.equal(
+    readFileSync(join(f.basis, 'restore.sql'), 'utf8'),
+    `stand vor ${id2}\n-- Dump completed\n`,
+  )
+})
+
+test('ohne DB_DUMP_CMD meldet --with-db: keine DB konfiguriert', async () => {
+  const f = await neu()
+  await f.run(['deploy', 'production'], { DEPLOY_TS: '20261130-120001' })
+  const id1 = manifest(f.live).release ?? ''
+  f.commit({ 'index.html': 'v2\n' })
+  await f.run(['deploy', 'production'], { DEPLOY_TS: '20261130-120002' })
+  const id2 = manifest(f.live).release
+  const r = await f.run(['rollback', 'production', id1, '--with-db'])
+  assert.equal(r.code, 1, r.stderr)
+  assert.match(r.stderr, /keine DB konfiguriert/)
+  assert.equal(manifest(f.live).release, id2)
+})

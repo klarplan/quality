@@ -11,6 +11,9 @@
 #   stage <id>         SHARED_PATHS verlinken, COPY_PATHS kopieren, BUILD_ZIEL ausführen.
 #   verify <id>        RELEASE prüfen, VERIFY_CMD, anstehende Migrationen zeigen.
 #   umschalten <id>    Tausch mit Migration und Cache, danach alte Releases aufräumen.
+#   backup <id>        DB-Dump nach backups/<id>/db.sql.gz, auf Vollständigkeit geprüft.
+#   vorher             ID des vorigen Release (leer, wenn es keines gibt).
+#   rollback <id> [--with-db]   Tausch zurück auf releases/<id>, optional mit Dump.
 #   status             laufendes Release, Releases, Backups, Zustand, Platz.
 set -euo pipefail
 
@@ -25,25 +28,23 @@ die() {
 }
 
 # ---------- Konfiguration ----------
-# umgebung_setzen <staging|production> — setzt ZIEL, BASIS, URL und LIVE aus
-# den Schlüsseln mit Präfix STAGING_ oder PRODUCTION_ und prüft die Pflichtschlüssel.
+# umgebung_setzen <staging|production> — setzt PRAEFIX, BASIS und LIVE aus den
+# Schlüsseln mit Präfix STAGING_ oder PRODUCTION_ und prüft die Pflichtschlüssel.
+# ZIEL und URL braucht nur die Runner-Seite. lib.sh liest sie selbst.
 umgebung_setzen() {
   UMGEBUNG="$1"
-  local praefix
   case "$UMGEBUNG" in
-    staging) praefix=STAGING ;;
-    production) praefix=PRODUCTION ;;
+    staging) PRAEFIX=STAGING ;;
+    production) PRAEFIX=PRODUCTION ;;
     *) die "Umgebung '$UMGEBUNG' unbekannt: erlaubt sind staging oder production" ;;
   esac
-  local v
+  local v name
   for v in ZIEL BASIS URL; do
-    local name="${praefix}_$v"
+    name="${PRAEFIX}_$v"
     [ -n "${!name:-}" ] || die "deploy.conf: $name ist leer"
   done
-  local n_ziel="${praefix}_ZIEL" n_basis="${praefix}_BASIS" n_url="${praefix}_URL" n_live="${praefix}_LIVE"
-  ZIEL="${!n_ziel}"
+  local n_basis="${PRAEFIX}_BASIS" n_live="${PRAEFIX}_LIVE"
   BASIS="${!n_basis}"
-  URL="${!n_url}"
   UMSCHALTEN="${UMSCHALTEN:-symlink}"
   case "$UMSCHALTEN" in
     symlink) LIVE="$BASIS/current" ;;
@@ -53,7 +54,7 @@ umgebung_setzen() {
       ;;
     *) die "deploy.conf: UMSCHALTEN ist '$UMSCHALTEN', erlaubt sind mv oder symlink" ;;
   esac
-  case "$BASIS" in /*) ;; *) die "deploy.conf: ${praefix}_BASIS muss ein absoluter Pfad sein" ;; esac
+  case "$BASIS" in /*) ;; *) die "deploy.conf: ${PRAEFIX}_BASIS muss ein absoluter Pfad sein" ;; esac
   KEEP_RELEASES="${KEEP_RELEASES:-5}"
   KEEP_BACKUPS="${KEEP_BACKUPS:-5}"
   [ "$KEEP_RELEASES" -ge 2 ] 2>/dev/null || die "deploy.conf: KEEP_RELEASES muss mindestens 2 sein"
@@ -67,11 +68,14 @@ umgebung_setzen() {
 # ---------- Hilfen ----------
 # hook <name> <verzeichnis> — führt den Befehl aus dem Schlüssel <name> im Verzeichnis aus.
 # Leer = nichts zu tun.
+# Der Befehl sieht DEPLOY_BASIS, DEPLOY_UMGEBUNG und DEPLOY_RELEASE.
 hook() {
   local name="$1" dir="$2" cmd="${!1:-}"
   [ -n "$cmd" ] || return 0
-  log "$name: $cmd"
-  (cd "$dir" && bash -euo pipefail -c "$cmd")
+  # stderr: stdout gehört dem Befehl, beim Dump ist es der Inhalt des Backups.
+  log "$name: $cmd" >&2
+  (cd "$dir" && DEPLOY_BASIS="$BASIS" DEPLOY_UMGEBUNG="$UMGEBUNG" DEPLOY_RELEASE="${DEPLOY_RELEASE:-}" \
+    bash -euo pipefail -c "$cmd")
 }
 
 # release_von <verzeichnis> — Release-ID aus dem RELEASE-Manifest, sonst leer.
@@ -143,6 +147,22 @@ tauschen() {
       die "Tausch fehlgeschlagen. Die alte Instanz läuft wieder."
     fi
   fi
+}
+
+# geschuetzt <funktion> <args…> — Ein Abbruch der SSH-Verbindung (Neustart des
+# Runners) darf das Ziel nicht halb umgeschaltet lassen. HUP und PIPE sind darum
+# aus, und die Ausgabe geht zuerst in eine Logdatei auf dem Ziel.
+geschuetzt() {
+  local logdatei rc
+  mkdir -p "$STATE/log"
+  logdatei="$STATE/log/$(date +%Y%m%d-%H%M%S)-$1.log"
+  trap '' HUP PIPE
+  set +e
+  ("$@") >>"$logdatei" 2>&1
+  rc=$?
+  set -e
+  cat "$logdatei" 2>/dev/null || true
+  return "$rc"
 }
 
 # ==================================================================================
@@ -255,21 +275,93 @@ umschalten_kern() {
   ok "Umschalten fertig: $id"
 }
 
-# Ein Abbruch der SSH-Verbindung (Neustart des Runners) darf das Ziel nicht
-# halb umgeschaltet lassen. HUP und PIPE sind darum aus, und die Ausgabe geht
-# zuerst in eine Logdatei auf dem Ziel.
 cmd_umschalten() {
-  local id="$1" logdatei rc
-  [ -d "$RELEASES/$id" ] || die "Stage $id fehlt"
-  mkdir -p "$STATE/log"
-  logdatei="$STATE/log/$id.log"
-  trap '' HUP PIPE
-  set +e
-  (umschalten_kern "$id") >>"$logdatei" 2>&1
-  rc=$?
-  set -e
-  cat "$logdatei" 2>/dev/null || true
-  return "$rc"
+  [ -d "$RELEASES/$1" ] || die "Stage $1 fehlt"
+  DEPLOY_RELEASE="$1"
+  geschuetzt umschalten_kern "$1"
+}
+
+cmd_backup() {
+  local id="$1" dir="$BACKUPS/$1" quelle="$BASIS"
+  if [ -z "${DB_DUMP_CMD:-}" ]; then
+    log "keine DB konfiguriert (DB_DUMP_CMD leer), kein Backup"
+    return 0
+  fi
+  [ -e "$LIVE" ] && quelle="$LIVE"
+  mkdir -p "$dir"
+  DEPLOY_RELEASE="$id"
+  if ! hook DB_DUMP_CMD "$quelle" | gzip >"$dir/db.sql.gz"; then
+    rm -rf "${dir:?}"
+    die "DB-Dump fehlgeschlagen"
+  fi
+  local ende="${DB_DUMP_ENDE:-Dump completed}"
+  if ! gzip -dc "$dir/db.sql.gz" | tail -n 1 | grep -qF -- "$ende"; then
+    rm -rf "${dir:?}"
+    die "DB-Dump unvollständig: letzte Zeile ohne '$ende'"
+  fi
+  ok "Backup: $dir ($(du -sk "$dir" | cut -f1) KB)"
+  local -a alle=()
+  local d
+  for d in "$BACKUPS"/*; do [ -e "$d" ] && alle+=("${d##*/}"); done
+  while IFS= read -r d; do
+    [ -n "$d" ] || continue
+    log "entferne Backup $d"
+    rm -rf "${BACKUPS:?}/$d"
+  done < <(all_but_newest "$KEEP_BACKUPS" "${alle[@]}")
+}
+
+cmd_vorher() {
+  [ -f "$STATE/vorher" ] || return 0
+  head -n 1 "$STATE/vorher"
+}
+
+# dump_fuer <id> — der Dump, der vor dem Deploy nach <id> entstand: das älteste
+# Backup mit einer ID grösser als <id>.
+dump_fuer() {
+  local d name
+  for d in "$BACKUPS"/*; do
+    [ -f "$d/db.sql.gz" ] || continue
+    name="${d##*/}"
+    if [[ "$name" > "$1" ]]; then
+      printf '%s' "$d/db.sql.gz"
+      return 0
+    fi
+  done
+}
+
+rollback_kern() {
+  local id="$1" with_db="$2" dump="$3" aktuell
+  aktuell="$(laufend)"
+  if [ -e "$LIVE" ] && [ -z "$aktuell" ]; then aktuell="alt-$(date +%Y%m%d-%H%M%S)"; fi
+  printf 'neu=%s\nalt=%s\n' "$id" "$aktuell" >"$STATE/umschalten"
+  if [ -e "$LIVE" ]; then hook QUIESCE_CMD "$LIVE"; fi
+  tauschen "$id" "$aktuell"
+  log "Rollback: läuft jetzt $id, vorher ${aktuell:-nichts}"
+  if [ "$with_db" = 1 ]; then
+    gzip -dc "$dump" | hook DB_RESTORE_CMD "$LIVE" || die "DB-Restore aus $dump fehlgeschlagen"
+    log "DB aus $dump eingespielt"
+  fi
+  hook CACHE_CMD "$LIVE" || warn "CACHE_CMD fehlgeschlagen"
+  hook RESUME_CMD "$LIVE" || warn "RESUME_CMD fehlgeschlagen"
+  printf '%s\n' "$aktuell" >"$STATE/vorher"
+  rm -f "$STATE/umschalten"
+  ok "Rollback fertig: $id läuft"
+}
+
+cmd_rollback() {
+  local id="${1:-}" with_db=0 dump=""
+  [ "${2:-}" = --with-db ] && with_db=1
+  [ -n "$id" ] || id="$(cmd_vorher)"
+  [ -n "$id" ] || die "kein voriges Release für den Rollback"
+  [ "$id" != "$(laufend)" ] || die "Release $id läuft schon"
+  [ -d "$RELEASES/$id" ] || die "Release $id liegt nicht auf dem Ziel (bin/deploy status zeigt die Liste)"
+  if [ "$with_db" = 1 ]; then
+    [ -n "${DB_RESTORE_CMD:-}" ] || die "keine DB konfiguriert: DB_RESTORE_CMD ist leer"
+    dump="$(dump_fuer "$id")"
+    [ -n "$dump" ] || die "kein Dump nach Release $id in $BACKUPS"
+  fi
+  DEPLOY_RELEASE="$id"
+  geschuetzt rollback_kern "$id" "$with_db" "$dump"
 }
 
 cmd_status() {
@@ -313,6 +405,8 @@ umgebung_setzen "$UMGEBUNG"
 befehl="${1:-}"
 shift || true
 case "$befehl" in
-  preflight | vorbereiten | live_vorhanden | stage | verify | umschalten | status) "cmd_$befehl" "$@" ;;
+  preflight | vorbereiten | live_vorhanden | stage | verify | umschalten | status | backup | vorher | rollback)
+    "cmd_$befehl" "$@"
+    ;;
   *) die "unbekannter Befehl auf dem Ziel: '$befehl'" ;;
 esac

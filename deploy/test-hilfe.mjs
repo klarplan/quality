@@ -102,7 +102,7 @@ export async function fixture(opt = {}) {
     ...opt.conf,
   }
   const confText = Object.entries(conf)
-    .map(([k, v]) => `${k}="${v}"`)
+    .map(([k, v]) => `${k}='${v.replaceAll("'", "'\\''")}'`)
     .join('\n')
 
   git(['init', '-q', '--bare', '-b', 'main', origin], tmp)

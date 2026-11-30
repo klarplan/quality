@@ -57,6 +57,9 @@ conf_laden() {
   # shellcheck source=/dev/null
   . "$CONF"
   umgebung_setzen "$ARG_UMGEBUNG"
+  local n_ziel="${PRAEFIX}_ZIEL" n_url="${PRAEFIX}_URL"
+  ZIEL="${!n_ziel}"
+  URL="${!n_url}"
   QUALITY="${QUALITY:-$QUALITY_ROOT/bin/quality}"
 }
 
@@ -216,6 +219,58 @@ dry_run() {
   ok "Dry-Run fertig. Nichts verändert."
 }
 
+# ---------- Stufe 8: Smoke-Test ----------
+# smoke — SMOKE_CHECKS gegen URL. Rückgabe != 0 bei jeder Abweichung.
+smoke() {
+  step "Smoke-Test $URL"
+  [ -n "${SMOKE_CHECKS:-}" ] || {
+    warn "SMOKE_CHECKS ist leer. Kein Smoke-Test."
+    return 0
+  }
+  local rc=0 chk method pfad soll ist
+  local -a checks=()
+  IFS='|' read -r -a checks <<<"$SMOKE_CHECKS"
+  for chk in "${checks[@]}"; do
+    read -r method pfad soll <<<"$chk"
+    [ -n "${soll:-}" ] || die "SMOKE_CHECKS: '$chk' hat nicht die Form 'METHODE PFAD CODE'"
+    ist="$(curl -s -o /dev/null -w '%{http_code}' -X "$method" --max-time 30 "$URL$pfad" || true)"
+    if [ "$ist" = "$soll" ]; then
+      ok "$method $pfad -> $ist"
+    else
+      warn "$method $pfad -> ${ist:-000} (erwartet $soll)"
+      rc=1
+    fi
+  done
+  return "$rc"
+}
+
+# auto_rollback — nach rotem Smoke-Test zurück auf das vorige Release.
+auto_rollback() {
+  local vorher
+  vorher="$(ziel vorher)"
+  [ -n "$vorher" ] || die "Smoke-Test rot, und es gibt kein voriges Release für den Auto-Rollback. $ID bleibt aktiv."
+  warn "Smoke-Test rot. Auto-Rollback auf $vorher."
+  ziel rollback "$vorher"
+  if smoke; then
+    die "Deploy $ID rot. Auto-Rollback auf $vorher ist erfolgt."
+  fi
+  die "Deploy $ID rot. Auto-Rollback auf $vorher erfolgt, aber der Smoke-Test bleibt rot. Bitte prüfen."
+}
+
+# rollback_befehl — der Befehl rollback.
+rollback_befehl() {
+  if [ "$WITH_DB" = 1 ]; then
+    warn "rollback --with-db spielt den Dump von vor dem Deploy ein. Alle Daten seit dem Deploy gehen verloren."
+  fi
+  push_tools
+  local -a args=("${ARG_RELEASE:-}")
+  [ "$WITH_DB" = 1 ] && args+=(--with-db)
+  step "Rollback ${ARG_RELEASE:-auf das vorige Release}"
+  ziel rollback "${args[@]}"
+  smoke || die "Smoke-Test nach dem Rollback rot. Bitte prüfen."
+  ok "Rollback fertig"
+}
+
 # ---------- Stufe 9: Protokoll ----------
 # Jeder Prod-Deploy setzt einen Git-Tag. Fehlt er, läuft der Deploy trotzdem.
 protokoll() {
@@ -262,16 +317,19 @@ main() {
         dry_run
         return 0
       fi
+      step "Backup"
+      ziel backup "$ID"
       stage
       step "Prüfung $ID"
       ziel verify "$ID"
       step "Umschalten auf $ID"
       ziel umschalten "$ID"
+      smoke || auto_rollback
       protokoll
       ok "Deploy fertig: $ID läuft auf $UMGEBUNG"
       ;;
-    *)
-      die "$BEFEHL ist noch nicht umgesetzt"
+    rollback)
+      rollback_befehl
       ;;
   esac
 }
