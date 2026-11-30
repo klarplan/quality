@@ -55,14 +55,20 @@ if (!relativePath) process.exit(0) // Datei liegt ausserhalb des Projekts.
 // Bewusst ohne --quiet: der Agent braucht die konkrete Meldung des Werkzeugs
 // ("Zeile 12: …"), nicht bloss die Information, dass etwas rot ist. Ein Gate,
 // das nur "fehlgeschlagen" sagt, kann niemand beheben.
-const { code, output, timedOut } = runQuality(['fix', '--files', relativePath], {
-  cwd: root,
-  timeoutMs: TIMEOUT_MS,
-  env: {
-    [SYNC_TIMEOUT_ENV]: String(SYNC_TIMEOUT_MS),
-    [DDEV_TIMEOUT_ENV]: String(DDEV_TIMEOUT_MS),
+// --allow-setup-gaps: Fehlt dem Checkout ein Teil seines Setups, etwa
+// node_modules vor worktree-setup.sh, betrifft das nicht die Datei. Das
+// Stop-Gate meldet es einmal am Ende. Renés Entscheid vom 30.11.2026.
+const { code, output, timedOut } = runQuality(
+  ['fix', '--files', relativePath, '--allow-setup-gaps'],
+  {
+    cwd: root,
+    timeoutMs: TIMEOUT_MS,
+    env: {
+      [SYNC_TIMEOUT_ENV]: String(SYNC_TIMEOUT_MS),
+      [DDEV_TIMEOUT_ENV]: String(DDEV_TIMEOUT_MS),
+    },
   },
-})
+)
 
 if (timedOut || code === 0) process.exit(0)
 

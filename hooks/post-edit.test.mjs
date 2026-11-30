@@ -121,3 +121,38 @@ test('post-edit: hängt der Mutagen-Sync, meldet der Hook das vor seinem Zeitlim
   // Der Harness bricht den Hook nach 15 s ab.
   assert.ok(seconds < 12, `Hook brauchte ${seconds} s`)
 })
+
+test('post-edit: Worktree vor worktree-setup.sh — der Hook lässt still durch', (t) => {
+  // Befund aus rankscan-website vom 29.11.2026: node_modules fehlt auf dem
+  // Host, ddev läuft für den Haupt-Checkout. Jede neue Datei meldete
+  // «node_modules fehlt». Die Meldung betrifft nicht die Datei. Renés
+  // Entscheid vom 30.11.2026: post-edit schweigt, das Stop-Gate meldet.
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'quality-post-edit-setup-')))
+  const bin = mkdtempSync(join(tmpdir(), 'quality-fake-ddev-'))
+  t.after(() => {
+    rmSync(dir, { recursive: true, force: true })
+    rmSync(bin, { recursive: true, force: true })
+  })
+  writeFileSync(
+    join(dir, 'quality.yml'),
+    'version: 1\nlevel: standard\nbaseline: false\ncomponents:\n  - { path: ".", stack: react-ts }\n',
+  )
+  writeFileSync(
+    join(dir, 'package.json'),
+    JSON.stringify({ name: 'app', devDependencies: { prettier: '^3.0.0', oxlint: '^1.0.0' } }),
+  )
+  writeFileSync(join(dir, 'app.ts'), 'export const a = 1\n')
+  writeFileSync(join(dir, 'worktree-setup.sh'), '')
+  mkdirSync(join(dir, '.ddev'))
+  writeFileSync(join(dir, '.ddev', 'config.yaml'), 'name: haupt\n')
+  writeFileSync(
+    join(bin, 'ddev'),
+    `#!/bin/sh\ncase "$1" in describe) printf '{"raw":{"status":"running","approot":"/anderer/checkout"}}\\n' ;; esac\n`,
+  )
+  chmodSync(join(bin, 'ddev'), 0o755)
+
+  const run = hook({ dir, path: `${bin}:${process.env.PATH}` })
+
+  assert.equal(run.status, 0, `exit ${run.status}\n${run.stderr}`)
+  assert.equal(run.stderr, '')
+})

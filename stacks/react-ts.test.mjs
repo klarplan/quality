@@ -323,10 +323,13 @@ for (const verb of /** @type {const} */ (['fmt', 'lint', 'types', 'test', 'build
     const dir = uninstalled()
     t.after(() => rmSync(dir, { recursive: true, force: true }))
 
-    const { code, stderr } = runStep(reactTs[verb]?.(context(dir)))
+    const step = reactTs[verb]?.(context(dir))
+    const { code, stderr } = runStep(step)
     assert.equal(code, 1)
     assert.match(stderr, /node_modules fehlt/)
     assert.match(stderr, /npm ci/)
+    // Eine Lücke im Setup, kein Befund zur Datei. Siehe --allow-setup-gaps.
+    assert.equal(step?.setupGap, true)
   })
 }
 
@@ -973,6 +976,20 @@ test('fmt: ddev läuft für einen anderen Checkout — der Hinweis nennt den Gru
   assert.doesNotMatch(stderr, /starte das Projekt mit:\s+ddev start/)
 })
 
+test('fmt: Worktree vor worktree-setup.sh — der Hinweis nennt zuerst das Skript, dann npm ci', (t) => {
+  // Befund aus rankscan-website vom 29.11.2026: Die Meldung begann mit
+  // «npm ci». Dort gehört node_modules aber nur in den Container.
+  fakeDdev(t, 'running', { approot: '/anderer/checkout', listing: CONTAINER_LISTING })
+  const dir = containerOnly(t)
+  writeFileSync(join(dir, 'worktree-setup.sh'), '')
+
+  const { code, stderr } = runStep(reactTs.fmt?.(context(dir)))
+  assert.equal(code, 1)
+  const setup = stderr.indexOf('./worktree-setup.sh')
+  assert.ok(setup >= 0, stderr)
+  assert.ok(setup < stderr.indexOf('npm ci'), stderr)
+})
+
 /**
  * Setzt das ddev-Budget wie der Post-Edit-Hook, nur kürzer.
  *
@@ -1007,6 +1024,18 @@ for (const hang of /** @type {const} */ (['describe', 'ls'])) {
     assert.equal(asked.length, 1, asked.join('\n'))
   })
 }
+
+test('fmt: ddev hängt — das ist keine Lücke im Setup', (t) => {
+  // Review vom 16.11.2026: post-edit meldet «ddev antwortet nicht». Der
+  // Hook lässt nur Setup-Lücken still durch.
+  shortDdevBudget(t)
+  fakeDdev(t, 'running', { listing: CONTAINER_LISTING, hang: 'describe' })
+  const dir = containerOnly(t)
+
+  const step = reactTs.fmt?.(context(dir, { files: ['app.js'] }))
+  assert.equal(step?.unavailable, true)
+  assert.notEqual(step?.setupGap, true)
+})
 
 test('fmt: eine Warnzeile vor dem JSON von ddev describe stört die Erkennung nicht', (t) => {
   // Der pre-exec-Hook von rankscan-website schreibt vor das JSON eine Zeile.
