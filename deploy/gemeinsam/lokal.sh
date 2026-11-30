@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # lokal.sh — gemeinsame Runner-Seite beider Profile der Deploy-Bibliothek.
 # deploy.sh jedes Profils lädt die Datei per source, nach remote.sh und vor lib.sh.
-# Erwartet von lib.sh des Profils: conf_laden (setzt REPO, CONF, ZIEL, URL, STATE,
+# Erwartet von lib.sh des Profils: conf_laden (setzt REPO, über conf_pfad CONF, ZIEL, URL, STATE,
 # LAUF_ID, WERKZEUG, QUALITY) und die Variablen BEFEHL, UMGEBUNG, ID, COMMIT.
 
 # ---------- Aufruf ----------
@@ -51,6 +51,36 @@ args_lesen() {
   done
 }
 
+# ---------- Konfiguration ----------
+# conf_pfad — setzt CONF und CONF_EIGEN. Erwartet REPO.
+# DEPLOY_CONF nennt die Konfiguration relativ zum Repo, Standard deploy.conf.
+# So hält ein Repo mit mehreren Images eine Datei je Image.
+# Ein absoluter Pfad, ein Segment .. oder eine fehlende Datei enden mit Exit 2.
+# CONF_EIGEN ist 1, wenn DEPLOY_CONF auf eine andere Datei als deploy.conf zeigt.
+conf_pfad() {
+  local pfad="${DEPLOY_CONF:-}"
+  while [ "${pfad#./}" != "$pfad" ]; do pfad="${pfad#./}"; done
+  if [ -z "$pfad" ] || [ "$pfad" = deploy.conf ]; then
+    CONF="$REPO/deploy.conf"
+    CONF_EIGEN=0
+    [ -f "$CONF" ] || die "deploy.conf fehlt in $REPO"
+    return 0
+  fi
+  # "/$pfad/" beginnt mit // genau dann, wenn der Pfad absolut ist.
+  case "/$pfad/" in
+    //?* | */../*)
+      printf '    FEHLER: DEPLOY_CONF muss ein Pfad relativ zum Repo sein, ohne .. : %s\n' "$DEPLOY_CONF" >&2
+      exit 2
+      ;;
+  esac
+  CONF="$REPO/$pfad"
+  CONF_EIGEN=1
+  if [ ! -f "$CONF" ]; then
+    printf '    FEHLER: DEPLOY_CONF %s fehlt in %s\n' "$pfad" "$REPO" >&2
+    exit 2
+  fi
+}
+
 # ---------- Notweg ----------
 # deploy und rollback laufen nur auf dem Deploy-Runner. Lokal braucht es einen Grund.
 notweg_pruefen() {
@@ -96,7 +126,9 @@ push_tools() {
   local tmp
   tmp="$(mktemp -d)"
   mkdir -p "$tmp/lauf/$LAUF_ID"
-  cp "$DEPLOY_LIB/remote.sh" "$QUALITY_ROOT/deploy/gemeinsam/ziel.sh" "$CONF" "$tmp/lauf/$LAUF_ID/"
+  cp "$DEPLOY_LIB/remote.sh" "$QUALITY_ROOT/deploy/gemeinsam/ziel.sh" "$tmp/lauf/$LAUF_ID/"
+  # remote.sh liest immer deploy.conf, auch bei DEPLOY_CONF=deploy/<name>.conf.
+  cp "$CONF" "$tmp/lauf/$LAUF_ID/deploy.conf"
   printf 'UMGEBUNG=%q\nLAUF_ID=%q\n' "$UMGEBUNG" "$LAUF_ID" >"$tmp/lauf/$LAUF_ID/umgebung.env"
   ziel_rsync -r "$tmp/" "$(ziel_pfad "$STATE/")" ||
     die "Werkzeuge nicht auf das Ziel kopiert. Gibt es BASIS $BASIS?"

@@ -10,8 +10,7 @@
 # ---------- Konfiguration ----------
 conf_laden() {
   REPO="${DEPLOY_REPO:-$PWD}"
-  CONF="$REPO/deploy.conf"
-  [ -f "$CONF" ] || die "deploy.conf fehlt in $REPO"
+  conf_pfad
   # shellcheck source=/dev/null
   . "$CONF"
   umgebung_setzen "$ARG_UMGEBUNG"
