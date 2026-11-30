@@ -55,7 +55,7 @@ Reicht es klar nicht, folgt Weg C mit einem grösseren `deploy-runner` (CPX22). 
 6. **Prüfung:** Der Release-Eintrag `releases/<id>` entsteht. Er hält Commit, Image, Digest, Zeit, Auslöser und Gate.
 7. **Umschalten:** `QUIESCE_CMD`, Zeile `DIGEST_VAR` in `<STACK>/.env` atomar tauschen, `docker compose up -d` der Dienste, `MIGRATE_CMD`, Health-Wait, Digest-Prüfung je Container, `RESUME_CMD`, `NACH_UP_CMD`.
 8. **Smoke-Test:** `SMOKE_CHECKS` gegen die URL der Umgebung. Rot im Smoke-Test oder im Umschalten startet den vorigen Digest wieder und endet mit Exit 1.
-9. **Protokoll:** `aktuell` und `vorher` zeigen auf Release-IDs. Jeder Prod-Deploy setzt den Git-Tag `deploy/production/<id>` und pusht ihn.
+9. **Protokoll:** `aktuell` und `vorher` zeigen auf Release-IDs. Jeder Prod-Deploy setzt den Git-Tag `deploy/production/<id>` und pusht ihn. Mit `DEPLOY_CONF` heisst er `deploy/production/<name>/<id>`.
 
 Der Backup läuft nach dem Stage. Die Zahl der Migrationen kennt erst das neue Image.
 Die Dienste kommen aus `docker compose config` auf der Box: alle Dienste, deren Image `IMAGE` ist. Eine Liste in `deploy.conf` gibt es nicht. Eine gepflegte Liste vergass am 18.08.2026 den Dienst `meta-scheduler`.
@@ -119,16 +119,17 @@ Sie sehen `DEPLOY_BASIS` (gleich dem Stack-Ordner), `DEPLOY_UMGEBUNG`, `DEPLOY_R
 
 ## Umgebungsvariablen
 
-| Variable                   | Bedeutung                                                                                                               |
-| -------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `DEPLOY_NOTFALL`           | Grund für einen lokalen Lauf. Ohne den Grund laufen `deploy` und `rollback` nur auf dem Runner (`GITHUB_ACTIONS=true`). |
-| `QUALITY_DEPLOY_OVERRIDE`  | Notweg von deploy-check selbst: Das Gate darf mit Begründung rot sein.                                                  |
-| `DEPLOY_SPERRE_BRECHEN`    | `1` übernimmt eine liegengebliebene Sperre sofort. Nur setzen, wenn sicher kein Lauf mehr läuft.                        |
-| `DEPLOY_ZUSTAND_FREIGEBEN` | `1` gibt einen offenen Zustand nach Prüfung frei, siehe «Abbruch».                                                      |
-| `QUALITY_DIR`              | Pfad zum quality-Paket. Sonst sucht `bin/deploy` in `vendor/` und `node_modules/` und lädt sonst von GitHub.            |
-| `QUALITY`                  | Befehl für das Gate. Standard ist `bin/quality` des Pakets.                                                             |
-| `DEPLOY_TS`                | fester Zeitstempel der Release-ID. Nur für Tests.                                                                       |
-| `DEPLOY_MEMINFO`           | Datei statt `/proc/meminfo` für die Speicher-Prüfung. Nur für Tests.                                                    |
+| Variable                   | Bedeutung                                                                                                                 |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `DEPLOY_CONF`              | Konfiguration relativ zum Repo, Standard `deploy.conf`. Siehe «Ein Repo mit mehreren Images» in `deploy/image/README.md`. |
+| `DEPLOY_NOTFALL`           | Grund für einen lokalen Lauf. Ohne den Grund laufen `deploy` und `rollback` nur auf dem Runner (`GITHUB_ACTIONS=true`).   |
+| `QUALITY_DEPLOY_OVERRIDE`  | Notweg von deploy-check selbst: Das Gate darf mit Begründung rot sein.                                                    |
+| `DEPLOY_SPERRE_BRECHEN`    | `1` übernimmt eine liegengebliebene Sperre sofort. Nur setzen, wenn sicher kein Lauf mehr läuft.                          |
+| `DEPLOY_ZUSTAND_FREIGEBEN` | `1` gibt einen offenen Zustand nach Prüfung frei, siehe «Abbruch».                                                        |
+| `QUALITY_DIR`              | Pfad zum quality-Paket. Sonst sucht `bin/deploy` in `vendor/` und `node_modules/` und lädt sonst von GitHub.              |
+| `QUALITY`                  | Befehl für das Gate. Standard ist `bin/quality` des Pakets.                                                               |
+| `DEPLOY_TS`                | fester Zeitstempel der Release-ID. Nur für Tests.                                                                         |
+| `DEPLOY_MEMINFO`           | Datei statt `/proc/meminfo` für die Speicher-Prüfung. Nur für Tests.                                                      |
 
 ## Knopf in GitHub
 
@@ -170,6 +171,66 @@ Das Umschalten läuft auf der Box mit `trap '' HUP PIPE` und schreibt zuerst in 
 - Kein `ssh -t`, keine Rückfrage über SSH, kein `ssh-keyscan`.
 - Die Box prüft Digest und Label revision. Ein Tag allein entscheidet nie, was läuft.
 - quality ist öffentlich. Hosts, Logins, IPs und Pfade der Ziele stehen nur in `deploy.conf` des jeweiligen Repos. Ein Wächter-Test prüft `deploy/` darauf.
+
+## Ein Repo mit mehreren Images
+
+Ein Monorepo baut mehrere Images, z. B. `servers/<name>/Dockerfile` → `ghcr.io/<org>/<name>`. Alle laufen im selben Stack.
+Das Repo hält dann eine Konfiguration je Image, z. B. `deploy/<name>.conf`. Jede Datei hat ihr eigenes `IMAGE`, `DIGEST_VAR`, `SMOKE_CHECKS` und ihre Hooks.
+`DEPLOY_CONF` wählt die Datei für einen Lauf:
+
+```
+DEPLOY_CONF=deploy/gads-mcp.conf bin/deploy check staging
+```
+
+- `DEPLOY_CONF` ist ein Pfad relativ zum Repo. Ein absoluter Pfad, ein Segment `..` oder eine fehlende Datei enden mit Exit 2. Leer oder `deploy.conf` heisst: Standard.
+- `bin/deploy` liest `PROFIL` aus dieser Datei. Die Box bekommt sie als `deploy.conf` in das Lauf-Verzeichnis.
+- Der Zustand ist je Image getrennt: `<STACK>/.deploy/<name>/`. Deploy und Rollback eines Image ändern nur seine Zeile in der `.env` und nur seine Dienste.
+- Die Sperre gilt je Stack. Zwei Images im selben Stack deployen nacheinander, nie gleichzeitig.
+- Der Prod-Tag nennt das Image: `deploy/production/<name>/<id>`.
+- Ohne `DEPLOY_CONF` gilt `deploy.conf` wie bisher. Repos mit einem Image ändern nichts.
+
+### Knopf
+
+Der Knopf bekommt eine Eingabe für das Image. Ergänze in der Kopie von `deploy/vorlagen/deploy.yml` die Eingabe `server`:
+
+```yaml
+on:
+  workflow_dispatch:
+    inputs:
+      server:
+        description: 'Server'
+        type: choice
+        options: [gads-mcp, meta-mcp]
+        required: true
+```
+
+Setz im Schritt `bin/deploy` zusätzlich `DEPLOY_CONF`:
+
+```yaml
+- name: bin/deploy
+  env:
+    DEPLOY_CONF: deploy/${{ inputs.server }}.conf
+```
+
+Dateiname, Auslöser und Ref bleiben gleich. Der Job-Start-Hook des Deploy-Runners prüft nur diese drei und lässt den Workflow darum zu.
+`concurrency` der Vorlage gilt je Umgebung. Zwei Server warten so aufeinander. Das passt zur Sperre je Stack.
+`bin/deploy` prüft den Pfad selbst. Eine Eingabe mit `..` bricht ab, bevor die Bibliothek lädt.
+
+### Pflicht-Checks einer Matrix
+
+Baut ein Workflow alle Images als Matrix, heisst jeder Job bei GitHub `<job> (<wert>)`, z. B. `build (gads-mcp)`.
+`quality deploy-check` vergleicht Namen exakt. In `deploy.required_checks` gehört darum der volle Name, je Image ein Eintrag:
+
+```yaml
+deploy:
+  required_checks:
+    - build (gads-mcp)
+    - build (meta-mcp)
+```
+
+Das Gate beurteilt den Commit, nicht das Image. Ein roter Build eines Image sperrt darum den Deploy aller Images aus diesem Commit.
+Baut der Workflow nur geänderte Images (Pfadfilter), fehlt der Check der übrigen. `deploy-check` meldet ihn dann als «fehlt» und blockiert.
+Für diesen Fall gehört ein Sammel-Job in den Workflow, z. B. `build-ok` mit `needs: build`. Nur `build-ok` steht dann in `deploy.required_checks`.
 
 ## Ein Repo umstellen
 
