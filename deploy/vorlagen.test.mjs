@@ -297,12 +297,36 @@ test('deploy/ enthält keine IPv4-Adresse und keinen Login eines Ziels', () => {
 })
 
 test('die Bibliothek nutzt kein ssh -t, kein ssh-keyscan und keine Host-Key-Optionen', () => {
-  for (const f of dateien(DEPLOY).filter((p) => !p.endsWith('.test.mjs'))) {
+  // Tests und Doku nennen die verbotenen Befehle beim Namen. Geprüft wird der Code.
+  for (const f of dateien(DEPLOY).filter((p) => !/\.(test\.mjs|md)$/.test(p))) {
     const text = readFileSync(f, 'utf8')
     const name = relative(DEPLOY, f)
     assert.doesNotMatch(text, /ssh-keyscan/, name)
     assert.doesNotMatch(text, /ssh\s+(-\S+\s+)*-t\b/, name)
     assert.doesNotMatch(text, /StrictHostKeyChecking|UserKnownHostsFile/, name)
     assert.doesNotMatch(text, /read\s+-r?p/, `${name}: keine interaktive Rückfrage`)
+  }
+})
+
+// ---------- Doku ----------
+
+test('README beschreibt jeden Schlüssel der deploy.conf-Vorlage', () => {
+  const readme = readFileSync(join(DEPLOY, 'README.md'), 'utf8')
+  const schluessel = [
+    ...readFileSync(join(VORLAGEN, 'deploy.conf'), 'utf8').matchAll(/^([A-Z_]+)=/gm),
+  ].map((m) => m[1] ?? '')
+  assert.ok(schluessel.length >= 20, `nur ${schluessel.length} Schlüssel gefunden`)
+  for (const k of schluessel) assert.ok(readme.includes(`\`${k}\``), `README nennt \`${k}\` nicht`)
+})
+
+test('README nennt die Umgebungsvariablen der Bibliothek', () => {
+  const readme = readFileSync(join(DEPLOY, 'README.md'), 'utf8')
+  for (const v of [
+    'DEPLOY_NOTFALL',
+    'DEPLOY_ZUSTAND_FREIGEBEN',
+    'QUALITY_DEPLOY_OVERRIDE',
+    'DEPLOY_BASIS',
+  ]) {
+    assert.ok(readme.includes(`\`${v}\``), v)
   }
 })
