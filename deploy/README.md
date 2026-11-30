@@ -109,15 +109,16 @@ Auf dem Ziel sehen sie die Variablen `DEPLOY_BASIS`, `DEPLOY_UMGEBUNG` und `DEPL
 
 ## Umgebungsvariablen
 
-| Variable                   | Bedeutung                                                                                                               |
-| -------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `DEPLOY_NOTFALL`           | Grund für einen lokalen Lauf. Ohne den Grund laufen `deploy` und `rollback` nur auf dem Runner (`GITHUB_ACTIONS=true`). |
-| `QUALITY_DEPLOY_OVERRIDE`  | Notweg von deploy-check selbst: Das Gate darf mit Begründung rot sein.                                                  |
-| `DEPLOY_SPERRE_BRECHEN`    | `1` übernimmt eine liegengebliebene Sperre sofort. Nur setzen, wenn sicher kein Lauf mehr läuft.                        |
-| `DEPLOY_ZUSTAND_FREIGEBEN` | `1` gibt einen offenen Zustand nach Prüfung frei, siehe «Abbruch».                                                      |
-| `QUALITY_DIR`              | Pfad zum quality-Paket. Sonst sucht `bin/deploy` in `vendor/` und `node_modules/` und lädt sonst von GitHub.            |
-| `QUALITY`                  | Befehl für das Gate. Standard ist `bin/quality` des Pakets.                                                             |
-| `DEPLOY_TS`                | fester Zeitstempel der Release-ID. Nur für Tests.                                                                       |
+| Variable                   | Bedeutung                                                                                                                 |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `DEPLOY_CONF`              | Konfiguration relativ zum Repo, Standard `deploy.conf`. Siehe «Ein Repo mit mehreren Images» in `deploy/image/README.md`. |
+| `DEPLOY_NOTFALL`           | Grund für einen lokalen Lauf. Ohne den Grund laufen `deploy` und `rollback` nur auf dem Runner (`GITHUB_ACTIONS=true`).   |
+| `QUALITY_DEPLOY_OVERRIDE`  | Notweg von deploy-check selbst: Das Gate darf mit Begründung rot sein.                                                    |
+| `DEPLOY_SPERRE_BRECHEN`    | `1` übernimmt eine liegengebliebene Sperre sofort. Nur setzen, wenn sicher kein Lauf mehr läuft.                          |
+| `DEPLOY_ZUSTAND_FREIGEBEN` | `1` gibt einen offenen Zustand nach Prüfung frei, siehe «Abbruch».                                                        |
+| `QUALITY_DIR`              | Pfad zum quality-Paket. Sonst sucht `bin/deploy` in `vendor/` und `node_modules/` und lädt sonst von GitHub.              |
+| `QUALITY`                  | Befehl für das Gate. Standard ist `bin/quality` des Pakets.                                                               |
+| `DEPLOY_TS`                | fester Zeitstempel der Release-ID. Nur für Tests.                                                                         |
 
 ## Knopf in GitHub
 
@@ -131,6 +132,9 @@ Die Board-Regel bleibt: René gibt jeden Prod-Deploy frei.
 
 Auf dem Runner fehlt `vendor/`. `bin/deploy` liest darum die SHA von `standout/quality` mit `jq` aus `composer.lock` oder `package-lock.json`.
 Danach lädt es `https://github.com/klarplan/quality/archive/<sha>.tar.gz`. Ein Branch-Name im Lockfile gilt nicht.
+
+Ein Repo mit mehreren Images hält eine Konfiguration je Image. Die Umgebungsvariable `DEPLOY_CONF` wählt sie, z. B. `DEPLOY_CONF: deploy/${{ inputs.server }}.conf` im Schritt `bin/deploy`.
+Das Beispiel mit der Eingabe `server` und die Pflicht-Checks einer Build-Matrix beschreibt «Ein Repo mit mehreren Images» in `deploy/image/README.md`.
 
 ## Notweg
 
