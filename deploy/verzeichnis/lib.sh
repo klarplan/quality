@@ -201,13 +201,25 @@ rsync_args() {
   for ex in ${RSYNC_EXCLUDES:-}; do RSYNC_ARGS+=("--exclude=$ex"); done
 }
 
+# live_da — Exit 0, wenn auf dem Ziel eine Instanz läuft, 1, wenn nicht.
+# Jeder andere Code (SSH 255) ist ein Fehler, keine fehlende Instanz.
+live_da() {
+  local rc=0
+  ziel live_vorhanden || rc=$?
+  case "$rc" in
+    0) return 0 ;;
+    1) return 1 ;;
+    *) die "Ziel nicht erreichbar (Code $rc). Abbruch, bevor etwas geändert wird." ;;
+  esac
+}
+
 stage() {
   step "Stage $ID nach $RELEASES/$ID"
   ziel vorbereiten "$ID"
   # Bis zum Umschalten gilt der Stage als offen. Scheitert der Lauf, verwirft aufraeumen ihn.
   STAGE_ID="$ID"
   rsync_args
-  if ziel live_vorhanden; then
+  if live_da; then
     # --link-dest: unveränderte Dateien werden Hardlinks auf die laufende Instanz.
     RSYNC_ARGS+=("--link-dest=$LIVE/")
   fi
@@ -218,7 +230,7 @@ stage() {
 dry_run() {
   step "Dry-Run: Vergleich mit der laufenden Instanz"
   rsync_args
-  if ziel live_vorhanden; then
+  if live_da; then
     ziel_rsync -n -i "${RSYNC_ARGS[@]}" "$EXPORT/" "$(ziel_pfad "$LIVE/")"
   else
     log "keine laufende Instanz. Der erste Deploy liefert $(find "$EXPORT" -type f | wc -l | tr -d ' ') Dateien aus."
@@ -253,15 +265,18 @@ smoke() {
 
 # auto_rollback — nach rotem Smoke-Test zurück auf das vorige Release.
 auto_rollback() {
-  local vorher
-  vorher="$(ziel vorher)"
+  local vorher migration=""
+  vorher="$(ziel vorher)" || die "Smoke-Test rot, und das vorige Release ist nicht lesbar (Ziel nicht erreichbar?). $ID bleibt aktiv."
   [ -n "$vorher" ] || die "Smoke-Test rot, und es gibt kein voriges Release für den Auto-Rollback. $ID bleibt aktiv."
   warn "Smoke-Test rot. Auto-Rollback auf $vorher."
-  ziel rollback "$vorher"
-  if smoke; then
-    die "Deploy $ID rot. Auto-Rollback auf $vorher ist erfolgt."
+  if [ -n "${MIGRATE_CMD:-}" ]; then
+    migration=" Die Migration von $ID lief schon. Prüfe, ob $vorher mit diesem DB-Stand läuft."
   fi
-  die "Deploy $ID rot. Auto-Rollback auf $vorher erfolgt, aber der Smoke-Test bleibt rot. Bitte prüfen."
+  ziel rollback "$vorher" --auto
+  if smoke; then
+    die "Deploy $ID rot. Auto-Rollback auf $vorher ist erfolgt.$migration"
+  fi
+  die "Deploy $ID rot. Auto-Rollback auf $vorher erfolgt, aber der Smoke-Test bleibt rot. Bitte prüfen.$migration"
 }
 
 # rollback_befehl — der Befehl rollback.
@@ -308,8 +323,14 @@ aufraeumen() {
   if [ -n "$EXPORT" ]; then rm -rf "$EXPORT"; fi
 }
 
+# ascii <text> — ersetzt jedes Zeichen ausserhalb von druckbarem ASCII durch ?.
+# printf %q machte daraus sonst $'…', und das versteht nur bash.
+ascii() {
+  printf '%s' "$1" | LC_ALL=C tr -c ' -~' '?'
+}
+
 sperren() {
-  ziel sperren "$(ausloeser)" "${DEPLOY_SPERRE_BRECHEN:-}"
+  ziel sperren "$(ascii "$(ausloeser)")" "${DEPLOY_SPERRE_BRECHEN:-}"
   GESPERRT=1
 }
 
@@ -343,7 +364,7 @@ main() {
       ;;
     deploy)
       preflight_lokal
-      ID="${DEPLOY_TS:-$(date +%Y%m%d-%H%M%S)}-${COMMIT:0:7}"
+      ID="${DEPLOY_TS:-$(date -u +%Y%m%d-%H%M%S)}-${COMMIT:0:7}"
       gate
       push_tools
       sperren

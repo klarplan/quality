@@ -123,16 +123,26 @@ releases_aufraeumen() {
   done < <(all_but_newest $((KEEP_RELEASES - 1)) "${inaktiv[@]}")
 }
 
-# symlink_setzen <ziel-relativ> — current atomar umhängen.
+# symlink_setzen <ziel-relativ> — current atomar umhängen. GNU mv kennt -T,
+# BSD mv kennt -h. Ein mv ohne beides (BusyBox) kann den Symlink nicht atomar ersetzen.
 symlink_setzen() {
   local neu="$BASIS/.current-neu"
   rm -f "$neu"
   ln -s "$1" "$neu"
   if mv --version >/dev/null 2>&1; then
-    mv -T -f "$neu" "$BASIS/current"
-  else
-    mv -h -f "$neu" "$BASIS/current"
+    if mv -T -f "$neu" "$BASIS/current"; then return 0; fi
+  elif mv -h -f "$neu" "$BASIS/current" 2>/dev/null; then
+    return 0
   fi
+  rm -f "$neu"
+  die "mv auf dem Ziel kann weder -T noch -h. current ist nicht umgehängt."
+}
+
+# nach_live <quelle> — verschiebt ein Release an LIVE. Besteht LIVE schon, legte
+# mv die Quelle darunter ab. Das darf nie passieren.
+nach_live() {
+  [ ! -e "$LIVE" ] || die "LIVE $LIVE besteht schon. $1 bleibt, wo es ist."
+  mv "$1" "$LIVE"
 }
 
 # tauschen <id> <alt-id> — macht releases/<id> zur laufenden Instanz.
@@ -147,8 +157,8 @@ tauschen() {
     if [ -e "$LIVE" ]; then
       mv "$LIVE" "$RELEASES/$alt" || die "laufende Instanz nicht nach releases/$alt verschoben"
     fi
-    if ! mv "$RELEASES/$id" "$LIVE"; then
-      [ -e "$RELEASES/$alt" ] && mv "$RELEASES/$alt" "$LIVE"
+    if ! nach_live "$RELEASES/$id"; then
+      if [ ! -e "$LIVE" ] && [ -e "$RELEASES/$alt" ]; then mv "$RELEASES/$alt" "$LIVE"; fi
       die "Tausch fehlgeschlagen. Die alte Instanz läuft wieder."
     fi
   fi
@@ -189,7 +199,7 @@ fremde_sperre() {
 
 # release_id_pruefen <id> — nur IDs, die der Deploy selbst vergibt.
 release_id_pruefen() {
-  [[ "$1" =~ ^[0-9]{8}-[0-9]{6}-[0-9a-f]{7}$ ]] || [[ "$1" =~ ^alt-[0-9]{8}-[0-9]{6}$ ]] ||
+  [[ "$1" =~ ^[0-9]{8}-[0-9]{6}-([0-9a-f]{7}|vorher)$ ]] ||
     die "Release-ID '$1' hat nicht die Form JJJJMMTT-hhmmss-<sha7>"
 }
 
@@ -210,7 +220,7 @@ zustand_pruefen() {
   fi
   if [ "$UMSCHALTEN" = mv ] && [ ! -e "$LIVE" ]; then
     if [ -n "$alt" ] && [ -d "$RELEASES/$alt" ]; then
-      mv "$RELEASES/$alt" "$LIVE"
+      nach_live "$RELEASES/$alt"
       rm -f "$datei"
       if [ -n "$neu" ] && [ "$neu" != "$alt" ]; then rm -rf "${RELEASES:?}/$neu"; fi
       warn "halber Tausch repariert: $alt läuft wieder in $LIVE (Stage $neu entfernt)"
@@ -380,7 +390,7 @@ cmd_verify() {
 umschalten_kern() {
   local id="$1" alt migrationen wartung=0
   alt="$(laufend)"
-  if [ -e "$LIVE" ] && [ -z "$alt" ]; then alt="alt-$(date +%Y%m%d-%H%M%S)"; fi
+  if [ -e "$LIVE" ] && [ -z "$alt" ]; then alt="$(date -u +%Y%m%d-%H%M%S)-vorher"; fi
   printf 'neu=%s\nalt=%s\n' "$id" "$alt" >"$STATE/umschalten"
 
   if [ -e "$LIVE" ]; then hook QUIESCE_CMD "$LIVE"; fi
@@ -395,6 +405,8 @@ umschalten_kern() {
   hook CACHE_CMD "$LIVE" || die "CACHE_CMD fehlgeschlagen. Rollback: bin/deploy rollback $UMGEBUNG ${alt:-}"
   if [ "$wartung" = 1 ]; then hook MAINTENANCE_OFF_CMD "$LIVE"; fi
   hook RESUME_CMD "$LIVE" || warn "RESUME_CMD fehlgeschlagen"
+  # vorher-davor hält den alten Wert. Ein Auto-Rollback stellt ihn wieder her.
+  if [ -f "$STATE/vorher" ]; then cp "$STATE/vorher" "$STATE/vorher-davor"; else rm -f "$STATE/vorher-davor"; fi
   printf '%s\n' "$alt" >"$STATE/vorher"
   rm -f "$STATE/umschalten"
   releases_aufraeumen
@@ -455,9 +467,9 @@ dump_fuer() {
 }
 
 rollback_kern() {
-  local id="$1" with_db="$2" dump="$3" aktuell
+  local id="$1" with_db="$2" dump="$3" auto="$4" aktuell
   aktuell="$(laufend)"
-  if [ -e "$LIVE" ] && [ -z "$aktuell" ]; then aktuell="alt-$(date +%Y%m%d-%H%M%S)"; fi
+  if [ -e "$LIVE" ] && [ -z "$aktuell" ]; then aktuell="$(date -u +%Y%m%d-%H%M%S)-vorher"; fi
   printf 'neu=%s\nalt=%s\n' "$id" "$aktuell" >"$STATE/umschalten"
   if [ -e "$LIVE" ]; then hook QUIESCE_CMD "$LIVE"; fi
   tauschen "$id" "$aktuell"
@@ -468,14 +480,25 @@ rollback_kern() {
   fi
   hook CACHE_CMD "$LIVE" || warn "CACHE_CMD fehlgeschlagen"
   hook RESUME_CMD "$LIVE" || warn "RESUME_CMD fehlgeschlagen"
-  printf '%s\n' "$aktuell" >"$STATE/vorher"
+  if [ "$auto" = 1 ]; then
+    # Das rote Release ist kein sinnvolles Ziel für den nächsten Rollback.
+    if [ -f "$STATE/vorher-davor" ]; then mv "$STATE/vorher-davor" "$STATE/vorher"; else rm -f "$STATE/vorher"; fi
+  else
+    printf '%s\n' "$aktuell" >"$STATE/vorher"
+  fi
   rm -f "$STATE/umschalten"
   ok "Rollback fertig: $id läuft"
 }
 
 cmd_rollback() {
-  local id="${1:-}" with_db=0 dump=""
-  [ "${2:-}" = --with-db ] && with_db=1
+  local id="" with_db=0 auto=0 dump="" a
+  for a in "$@"; do
+    case "$a" in
+      --with-db) with_db=1 ;;
+      --auto) auto=1 ;;
+      *) id="$a" ;;
+    esac
+  done
   # Nach einem Abbruch im Umschalten ist .deploy/vorher noch alt. Das richtige
   # Ziel steht dann im Zustand.
   if [ -z "$id" ] && [ -f "$STATE/umschalten" ]; then
@@ -488,7 +511,7 @@ cmd_rollback() {
   [ "$id" != "$(laufend)" ] || die "Release $id läuft schon"
   [ -d "$RELEASES/$id" ] || die "Release $id liegt nicht auf dem Ziel (bin/deploy status zeigt die Liste)"
   case "$id" in
-    alt-*) ;;
+    *-vorher) ;;
     *) [ "$(release_von "$RELEASES/$id")" = "$id" ] || die "releases/$id hat kein passendes RELEASE-Manifest" ;;
   esac
   if [ "$with_db" = 1 ]; then
@@ -497,7 +520,7 @@ cmd_rollback() {
     [ -n "$dump" ] || die "kein Dump nach Release $id in $BACKUPS"
   fi
   DEPLOY_RELEASE="$id"
-  geschuetzt rollback_kern "$id" "$with_db" "$dump"
+  geschuetzt rollback_kern "$id" "$with_db" "$dump" "$auto"
 }
 
 cmd_status() {

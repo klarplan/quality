@@ -27,16 +27,17 @@ Exit-Code 0 heisst Erfolg, 1 heisst Fehler, 2 heisst falscher Aufruf.
 ## Die neun Stufen von `deploy`
 
 1. **Preflight:** Der Arbeitsbaum ist sauber. `HEAD` ist `origin/main` oder ein Tag auf origin. Auf dem Ziel prüft der Preflight Werkzeuge, Platz und offenen Zustand.
-2. **Gate:** `quality deploy-check HEAD --wait 900`. Ohne `gh` fragt deploy-check die GitHub-API mit `curl` und `GH_TOKEN`.
+2. **Gate:** `quality deploy-check HEAD --wait 900`. Ohne `gh` fragt deploy-check die GitHub-API mit `curl` und `GH_TOKEN` unter `GITHUB_API_URL` (Standard `https://api.github.com`).
 3. **Build:** `git archive` des geprüften Commits in ein Temp-Verzeichnis, dann `BUILD_LOKAL`. Der Arbeitsbaum geht nie mit. Dazu kommt das `RELEASE`-Manifest.
 4. **Backup:** `DB_DUMP_CMD` schreibt nach `backups/<id>/db.sql.gz`. Fehlt `DB_DUMP_ENDE` in der letzten Zeile, bricht der Deploy ab.
 5. **Stage:** rsync mit `--link-dest` auf die laufende Instanz nach `releases/<id>/`. Danach `SHARED_PATHS`, `COPY_PATHS` und `BUILD_ZIEL`.
 6. **Prüfung:** `RELEASE` passt zur ID, `VERIFY_CMD` ist grün, `MIGRATIONS_CMD` zeigt anstehende Migrationen.
 7. **Umschalten:** `QUIESCE_CMD`, Wartungsmodus nur bei anstehender Migration, Tausch, `MIGRATE_CMD`, `CACHE_CMD`, Wartung aus, `RESUME_CMD`. Danach räumt der Lauf alte Releases nach `KEEP_RELEASES` auf.
-8. **Smoke-Test:** `SMOKE_CHECKS` gegen die URL der Umgebung. Bei Rot schaltet der Lauf auf das vorige Release zurück und endet mit Exit 1.
+8. **Smoke-Test:** `SMOKE_CHECKS` gegen die URL der Umgebung. Bei Rot schaltet der Lauf auf das vorige Release zurück und endet mit Exit 1. Die Migration bleibt. Die Meldung sagt das, wenn `MIGRATE_CMD` gesetzt ist. Danach zeigt «voriges Release» wieder auf den Stand vor dem roten Deploy.
 9. **Protokoll:** Das `RELEASE`-Manifest liegt im Release. Jeder Prod-Deploy setzt den Git-Tag `deploy/production/<id>` und pusht ihn.
 
-Die Release-ID hat die Form `<JJJJMMTT-hhmmss>-<sha7>`.
+Die Release-ID hat die Form `<JJJJMMTT-hhmmss>-<sha7>`, die Zeit in UTC.
+Läuft beim ersten Deploy (`mv`) schon eine Instanz ohne `RELEASE`-Manifest, heisst sie danach `<JJJJMMTT-hhmmss>-vorher`. Sie fällt wie jedes Release unter `KEEP_RELEASES`.
 Das `RELEASE`-Manifest hat die Zeilen `release`, `commit`, `umgebung`, `zeit`, `ausloeser` und `gate`.
 
 ### Build: gemischt
@@ -65,7 +66,7 @@ Dasselbe gilt für die App selbst: Schreibt sie in eine Datei aus dem Artefakt, 
 <UMGEBUNG>_LIVE               nur UMSCHALTEN=mv: fester Pfad der laufenden Instanz
 ```
 
-`<BASIS>` muss auf dem Ziel bestehen. Bei `UMSCHALTEN=mv` muss `<UMGEBUNG>_LIVE` auf demselben Dateisystem liegen wie `<BASIS>`. Sonst wäre `mv` kein Tausch, sondern eine Kopie.
+`<BASIS>` muss auf dem Ziel bestehen. Bei `UMSCHALTEN=symlink` braucht das Ziel ein `mv` mit `-T` (GNU) oder `-h` (BSD). BusyBox-`mv` hat beides nicht. Der Deploy bricht dann vor dem Tausch ab. Bei `UMSCHALTEN=mv` muss `<UMGEBUNG>_LIVE` auf demselben Dateisystem liegen wie `<BASIS>`. Sonst wäre `mv` kein Tausch, sondern eine Kopie.
 
 ## Schlüssel in `deploy.conf`
 
