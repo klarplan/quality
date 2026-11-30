@@ -235,9 +235,23 @@ cmd_verwerfen() {
   fi
 }
 
+# verzeichnisse_anlegen — legt die Ordner unter BASIS an und setzt ihre Rechte.
+# Die umask der SSH-Sitzung gilt nicht: Ubuntu hat 0002. backups/ und .deploy/
+# liest nur der Deploy-Benutzer. releases/ und shared/ liest der Webserver,
+# aber nur der Deploy-Benutzer schreibt. chmod go-w lässt das Setgid-Bit stehen.
+verzeichnisse_anlegen() {
+  (
+    umask 077
+    mkdir -p "$BACKUPS" "$STATE/log"
+  )
+  mkdir -p "$RELEASES" "$SHARED"
+  chmod 700 "$BACKUPS" "$STATE"
+  chmod go-w "$RELEASES" "$SHARED"
+}
+
 cmd_vorbereiten() {
   local id="$1"
-  mkdir -p "$RELEASES" "$SHARED" "$BACKUPS" "$STATE/log"
+  verzeichnisse_anlegen
   [ ! -e "$RELEASES/$id" ] || die "Release $id liegt schon auf dem Ziel"
   [ "$(laufend)" != "$id" ] || die "Release $id läuft schon"
 }
@@ -340,18 +354,23 @@ cmd_backup() {
     return 0
   fi
   [ -e "$LIVE" ] && quelle="$LIVE"
-  mkdir -p "$dir"
   DEPLOY_RELEASE="$id"
-  if ! hook DB_DUMP_CMD "$quelle" | gzip >"$dir/db.sql.gz"; then
-    rm -rf "${dir:?}"
-    die "DB-Dump fehlgeschlagen"
-  fi
-  local ende="${DB_DUMP_ENDE:-Dump completed}"
-  if ! gzip -dc "$dir/db.sql.gz" | tail -n 1 | grep -qF -- "$ende"; then
-    rm -rf "${dir:?}"
-    die "DB-Dump unvollständig: letzte Zeile ohne '$ende'"
-  fi
-  laufend >"$dir/live"
+  # Der Dump enthält alle Kundendaten: Ordner 0700, Dateien 0600.
+  (
+    umask 077
+    mkdir -p "$dir"
+    chmod 700 "$BACKUPS"
+    if ! hook DB_DUMP_CMD "$quelle" | gzip >"$dir/db.sql.gz"; then
+      rm -rf "${dir:?}"
+      die "DB-Dump fehlgeschlagen"
+    fi
+    local ende="${DB_DUMP_ENDE:-Dump completed}"
+    if ! gzip -dc "$dir/db.sql.gz" | tail -n 1 | grep -qF -- "$ende"; then
+      rm -rf "${dir:?}"
+      die "DB-Dump unvollständig: letzte Zeile ohne '$ende'"
+    fi
+    laufend >"$dir/live"
+  )
   ok "Backup: $dir ($(du -sk "$dir" | cut -f1) KB)"
   local -a alle=()
   local d
