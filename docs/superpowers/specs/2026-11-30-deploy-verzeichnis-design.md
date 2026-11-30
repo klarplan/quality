@@ -4,11 +4,11 @@ Stand: 30.11.2026. Von René am 30.11.2026 freigegeben.
 
 ## Wege für den Build
 
-| Weg | Trade-off | Entscheid |
-|---|---|---|
-| Gemischt: Node im Workflow, composer auf dem Ziel | kein Umbau der VM; vendor/ entsteht je Ziel neu | gewählt |
-| Alles auf dem Ziel | einfach; Node auf cyon und Hostpoint nicht sicher, Last auf Shared Hosting | verworfen |
-| Alles im Workflow | ein Artefakt für beide Umgebungen; braucht PHP und composer auf dem Runner | verworfen |
+| Weg                                               | Trade-off                                                                  | Entscheid |
+| ------------------------------------------------- | -------------------------------------------------------------------------- | --------- |
+| Gemischt: Node im Workflow, composer auf dem Ziel | kein Umbau der VM; vendor/ entsteht je Ziel neu                            | gewählt   |
+| Alles auf dem Ziel                                | einfach; Node auf cyon und Hostpoint nicht sicher, Last auf Shared Hosting | verworfen |
+| Alles im Workflow                                 | ein Artefakt für beide Umgebungen; braucht PHP und composer auf dem Runner | verworfen |
 
 ## Kontext
 
@@ -31,6 +31,7 @@ Ziel: Ein Repo liefert nur `deploy.conf` und ein dünnes `bin/deploy`. Die neun 
 ## Entscheid René (30.11.2026): Build gemischt
 
 René hat am 30.11.2026 «gemischt» gewählt.
+
 - Node-Teil (Assets, Vite) im Workflow über `actions/setup-node`, im Export von `git archive`.
 - PHP-Teil (`composer install --no-dev`) auf dem Ziel im Stage-Verzeichnis, vor der Prüfung.
 - Trade-off: Staging und Prod bekommen dasselbe Quell-Artefakt, aber `vendor/` entsteht je Ziel neu aus `composer.lock`. Byte-gleich ist das nicht.
@@ -40,16 +41,16 @@ René hat am 30.11.2026 «gemischt» gewählt.
 
 Neues Verzeichnis `deploy/` (in `package.json` → `files` eintragen):
 
-| Datei | Rolle |
-|---|---|
-| `deploy/verzeichnis/deploy.sh` | Einstieg. Befehle `check`, `deploy`, `rollback`, `status`; Umgebung `staging` oder `production`. |
-| `deploy/verzeichnis/lib.sh` | Lokale Helfer: Ausgabe, Konfiguration laden, Transport, Preflight, Gate, Build, Stage, Smoke, Protokoll. |
-| `deploy/verzeichnis/remote.sh` | Alle Schritte auf dem Ziel: preflight, backup, wire, verify, umschalten, rollback, status, aufräumen. |
-| `deploy/vorlagen/bin-deploy` | Dünnes `bin/deploy` für ein Repo (findet oder lädt die Bibliothek, ruft `deploy.sh`). |
-| `deploy/vorlagen/deploy.conf` | Vorlage mit allen Schlüsseln, erfundene Werte (`ziel.example.test`). |
-| `deploy/vorlagen/deploy.yml` | Workflow-Vorlage, Dateiname genau `deploy.yml`. |
-| `deploy/README.md` | Doku: Ablauf, alle Schlüssel von `deploy.conf`, Rollback, Abbruch-Tabelle, Notweg. |
-| `deploy/*.test.mjs` | Tests, in das `test`-Skript von `package.json` aufnehmen. |
+| Datei                          | Rolle                                                                                                    |
+| ------------------------------ | -------------------------------------------------------------------------------------------------------- |
+| `deploy/verzeichnis/deploy.sh` | Einstieg. Befehle `check`, `deploy`, `rollback`, `status`; Umgebung `staging` oder `production`.         |
+| `deploy/verzeichnis/lib.sh`    | Lokale Helfer: Ausgabe, Konfiguration laden, Transport, Preflight, Gate, Build, Stage, Smoke, Protokoll. |
+| `deploy/verzeichnis/remote.sh` | Alle Schritte auf dem Ziel: preflight, backup, wire, verify, umschalten, rollback, status, aufräumen.    |
+| `deploy/vorlagen/bin-deploy`   | Dünnes `bin/deploy` für ein Repo (findet oder lädt die Bibliothek, ruft `deploy.sh`).                    |
+| `deploy/vorlagen/deploy.conf`  | Vorlage mit allen Schlüsseln, erfundene Werte (`ziel.example.test`).                                     |
+| `deploy/vorlagen/deploy.yml`   | Workflow-Vorlage, Dateiname genau `deploy.yml`.                                                          |
+| `deploy/README.md`             | Doku: Ablauf, alle Schlüssel von `deploy.conf`, Rollback, Abbruch-Tabelle, Notweg.                       |
+| `deploy/*.test.mjs`            | Tests, in das `test`-Skript von `package.json` aufnehmen.                                                |
 
 `deploy/vorlagen/` kommt in `quality.yml` → `tamper.ignore`, wie `examples/`.
 
@@ -58,6 +59,7 @@ Gemeinsame Helfer werden aus mautic übernommen und verallgemeinert: `step/log/o
 ## Schlüssel von `deploy.conf` (Entwurf)
 
 Je Umgebung mit Präfix: `STAGING_*` und `PRODUCTION_*` für `ZIEL`, `BASIS`, `URL`.
+
 - `ZIEL`: SSH-Alias aus `~/.ssh/config` des Runners (`cyon`, `hostpoint` …) oder `lokal` (Tests, kein SSH).
 - `BASIS`: absoluter Pfad auf dem Ziel. Darunter `releases/`, `shared/`, `backups/`, `.deploy/`.
 - `UMSCHALTEN`: `mv` (Shared Hosting) oder `symlink` (VPS).
@@ -101,13 +103,14 @@ Paralleler Lauf: Lock per `mkdir .deploy/lock` auf dem Ziel.
 
 Datei `deploy/verzeichnis.test.mjs`. Fixture: Wegwerf-Repo mit `main` und Bare-Remote als `origin`, `deploy.conf` mit `ZIEL=lokal`, Fake-`quality` per `QUALITY`, kleiner Node-HTTP-Server für den Smoke-Test, Hosts nur `*.example.test`.
 Fälle aus der Abnahme:
+
 1. Preflight weist schmutzigen Arbeitsbaum ab.
 2. Gate rot bricht ab, Ziel unverändert.
 3. Tausch: neues Release läuft, `RELEASE` stimmt, für `mv` und `symlink`.
 4. Auto-Rollback nach rotem Smoke-Test.
 5. `KEEP_RELEASES`: nach 7 Deploys liegen 5 Releases.
 6. `rollback` auf ein benanntes Release.
-Zusätzlich: Notweg ohne `DEPLOY_NOTFALL` abgewiesen; abgebrochener Tausch wird erkannt; Guard-Test wie `lib/runner-deploy-ziele.test.mjs` (keine IPv4, kein Login in `deploy/`); Workflow-Vorlage hat nur `workflow_dispatch` und `runs-on: [self-hosted, deploy]`; Test für den `fetch`-Rückfall in `lib/deploy-check.test.mjs`.
+   Zusätzlich: Notweg ohne `DEPLOY_NOTFALL` abgewiesen; abgebrochener Tausch wird erkannt; Guard-Test wie `lib/runner-deploy-ziele.test.mjs` (keine IPv4, kein Login in `deploy/`); Workflow-Vorlage hat nur `workflow_dispatch` und `runs-on: [self-hosted, deploy]`; Test für den `fetch`-Rückfall in `lib/deploy-check.test.mjs`.
 
 ## Vorgehen
 
