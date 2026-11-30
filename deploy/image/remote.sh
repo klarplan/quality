@@ -18,6 +18,8 @@
 #   verwerfen <id>     Release-Eintrag entfernen, der nie live ging.
 #   umschalten <id>    .env-Zeile tauschen, up -d, Health-Wait, Digest-Prüfung.
 #   vorher             ID des vorigen Release (leer, wenn es keines gibt).
+#   migrationen <id> <digest>  Zahl anstehender Migrationen (-1 = unbekannt).
+#   backup <id>        DB-Dump nach backups/<id>/db.sql.gz, auf Vollständigkeit geprüft.
 set -euo pipefail
 
 # Gemeinsame Ziel-Seite. Im Lauf-Verzeichnis liegt ziel.sh neben remote.sh,
@@ -400,7 +402,17 @@ vorher_anlegen() {
   mkdir -p "$RELEASES"
   printf 'release=%s\ncommit=\nimage=%s\ndigest=%s\numgebung=%s\nzeit=%s\nausloeser=Stand vor dem ersten Deploy der Bibliothek\ngate=\n' \
     "$id" "$IMAGE" "$d" "$UMGEBUNG" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$RELEASES/$id"
+  printf '%s\n' "$id" >"$IMG_STATE/aktuell"
+  log "Stand vor dem ersten Deploy der Bibliothek: Release $id ($d)" >&2
   printf '%s\n' "$id"
+}
+
+# laufend_sichern — ID des laufenden Release. Fehlt sie, legt vorher_anlegen sie an.
+laufend_sichern() {
+  local id
+  id="$(laufend)"
+  [ -n "$id" ] || id="$(vorher_anlegen)"
+  printf '%s' "$id"
 }
 
 # umschalten_kern <id> — läuft in geschuetzt, mit Ausgabe in die Logdatei.
@@ -408,8 +420,7 @@ umschalten_kern() {
   local id="$1" alt digest dienste
   digest="$(release_feld "$id" digest)"
   dienste="$(cmd_dienste)"
-  alt="$(laufend)"
-  [ -n "$alt" ] || alt="$(vorher_anlegen)"
+  alt="$(laufend_sichern)"
   printf 'neu=%s\nalt=%s\n' "$id" "$alt" >"$IMG_STATE/umschalten"
   export DEPLOY_REF="$IMAGE@$digest"
   hook QUIESCE_CMD "$STACK"
@@ -440,6 +451,52 @@ cmd_umschalten() {
   geschuetzt umschalten_kern "$1"
 }
 
+cmd_migrationen() {
+  local id="$1" digest="$2" zahl
+  if [ -z "${MIGRATIONS_CMD:-}" ]; then
+    printf '%s\n' -1
+    return 0
+  fi
+  DEPLOY_RELEASE="$id"
+  zahl="$(DEPLOY_REF="$IMAGE@$digest" hook MIGRATIONS_CMD "$STACK" | tail -n 1 | tr -d '[:space:]')" ||
+    die "MIGRATIONS_CMD fehlgeschlagen"
+  [[ "$zahl" =~ ^[0-9]+$ ]] || die "MIGRATIONS_CMD gibt keine Zahl aus, sondern '$zahl'"
+  log "anstehende Migrationen: $zahl" >&2
+  printf '%s\n' "$zahl"
+}
+
+cmd_backup() {
+  local id="$1" dir="$BACKUPS/$1" live
+  release_id_pruefen "$id"
+  [ -n "${DB_DUMP_CMD:-}" ] || {
+    log "keine DB konfiguriert (DB_DUMP_CMD leer), kein Backup"
+    return 0
+  }
+  mkdir -p "$IMG_STATE"
+  live="$(laufend_sichern)"
+  mkdir -p "$dir"
+  DEPLOY_RELEASE="$id"
+  if ! hook DB_DUMP_CMD "$STACK" | gzip >"$dir/db.sql.gz"; then
+    rm -rf "${dir:?}"
+    die "DB-Dump fehlgeschlagen"
+  fi
+  local ende="${DB_DUMP_ENDE:-Dump completed}"
+  if ! gzip -dc "$dir/db.sql.gz" | tail -n 1 | grep -qF -- "$ende"; then
+    rm -rf "${dir:?}"
+    die "DB-Dump unvollständig: letzte Zeile ohne '$ende'"
+  fi
+  printf '%s\n' "$live" >"$dir/live"
+  ok "Backup: $dir ($(du -sk "$dir" | cut -f1) KB)"
+  local -a alle=()
+  local d
+  for d in "$BACKUPS"/*; do [ -e "$d" ] && alle+=("${d##*/}"); done
+  while IFS= read -r d; do
+    [ -n "$d" ] || continue
+    log "entferne Backup $d"
+    rm -rf "${BACKUPS:?}/$d"
+  done < <(all_but_newest "$KEEP_BACKUPS" "${alle[@]}")
+}
+
 cmd_vorher() {
   [ -f "$IMG_STATE/vorher" ] || return 0
   head -n 1 "$IMG_STATE/vorher"
@@ -459,7 +516,7 @@ umgebung_setzen "$UMGEBUNG"
 befehl="${1:-}"
 shift || true
 case "$befehl" in
-  preflight | sperren | freigeben | werkzeug_weg | artefakt | dienste | digest_laufend | stage | pruefung | verwerfen | umschalten | vorher)
+  preflight | sperren | freigeben | werkzeug_weg | artefakt | dienste | digest_laufend | stage | pruefung | verwerfen | umschalten | vorher | migrationen | backup)
     "cmd_$befehl" "$@"
     ;;
   *) die "unbekannter Befehl auf der Box: '$befehl'" ;;

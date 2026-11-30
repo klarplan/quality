@@ -66,6 +66,21 @@ dry_run() {
   ok "Dry-Run fertig. Nichts verändert."
 }
 
+# ---------- Stufe 4: Backup ----------
+# backup — Dump vor dem Start, wenn eine Migration ansteht. Die Zahl kennt erst das
+# neue Image. Darum läuft der Schritt nach dem Stage. Unbekannt (-1) heisst: Dump.
+backup() {
+  local zahl
+  zahl="$(ziel migrationen "$ID" "$DIGEST" | tail -n 1)" || die "Migrationen nicht ermittelt"
+  [ -n "${DB_DUMP_CMD:-}" ] || return 0
+  if [ "$zahl" = 0 ]; then
+    log "keine anstehende Migration, kein Backup"
+    return 0
+  fi
+  step "Backup (anstehende Migrationen: $([ "$zahl" = -1 ] && echo unbekannt || echo "$zahl"))"
+  ziel backup "$ID"
+}
+
 # ---------- Stufe 6: Prüfung ----------
 # release_manifest — Release-Eintrag für die Box nach stdout.
 release_manifest() {
@@ -123,6 +138,7 @@ main() {
       fi
       step "Stage $ID"
       ziel stage "$ID" "$DIGEST"
+      backup
       step "Prüfung $ID"
       STAGE_ID="$ID"
       release_manifest | ziel pruefung "$ID"
