@@ -7,7 +7,8 @@
 # Ablauf je Start:
 #   1. JWT der GitHub App aus /etc/deploy-runner/app.pem (nur root lesbar).
 #   2. Installation-Token der App.
-#   3. JIT-Konfiguration für einen Runner mit Label deploy.
+#   3. JIT-Konfiguration für einen Runner nur mit Label deploy. Ohne
+#      self-hosted und linux nimmt er keine CI-Jobs an (Run 46415354569).
 #   4. Frisches Runner-Verzeichnis aus dem geprüften Tarball, .env mit Hook.
 #   5. run.sh als User deploy. Die App-Daten sieht deploy nie.
 #
@@ -45,7 +46,7 @@ jit_body() {
   jq -n --arg name "$1" '{
     name: $name,
     runner_group_id: 1,
-    labels: ["self-hosted", "linux", "x64", "deploy"],
+    labels: ["deploy"],
     work_folder: "_work"
   }'
 }
