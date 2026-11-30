@@ -145,6 +145,94 @@ gate() {
   log "$GATE_ZEILE"
 }
 
+
+# ---------- Stufe 3: Build ----------
+# Ausgeliefert wird git archive des geprüften Commits, nie der Arbeitsbaum.
+build() {
+  step "Build $ID"
+  EXPORT="$(mktemp -d)"
+  trap 'rm -rf "$EXPORT"' EXIT
+  git -C "$REPO" archive --format=tar "$COMMIT" | tar -x -C "$EXPORT" || die "git archive fehlgeschlagen"
+  if [ -n "${BUILD_LOKAL:-}" ]; then
+    log "BUILD_LOKAL: $BUILD_LOKAL"
+    (cd "$EXPORT" && bash -euo pipefail -c "$BUILD_LOKAL") || die "BUILD_LOKAL fehlgeschlagen"
+  fi
+  release_schreiben
+  ok "Artefakt aus $COMMIT gebaut"
+}
+
+# ausloeser — wer den Lauf gestartet hat, in einer Zeile.
+ausloeser() {
+  if [ "${GITHUB_ACTIONS:-}" = true ]; then
+    printf 'github:%s %s/%s/actions/runs/%s' "${GITHUB_ACTOR:-?}" "${GITHUB_SERVER_URL:-}" \
+      "${GITHUB_REPOSITORY:-}" "${GITHUB_RUN_ID:-}"
+  else
+    printf 'notfall:%s@%s %s' "$(id -un)" "$(hostname -s 2>/dev/null || hostname)" "${DEPLOY_NOTFALL:-}" | tr '\n' ' '
+  fi
+}
+
+release_schreiben() {
+  {
+    echo "release=$ID"
+    echo "commit=$COMMIT"
+    echo "umgebung=$UMGEBUNG"
+    echo "zeit=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    echo "ausloeser=$(ausloeser)"
+    echo "gate=$(printf '%s' "${GATE_ZEILE:-}" | tr '\n' ' ')"
+  } >"$EXPORT/RELEASE"
+}
+
+# ---------- Stufe 5: Stage ----------
+# rsync_args — gemeinsame Argumente für Stage und Dry-Run.
+# git archive gibt jeder Datei die Zeit des Commits. Darum vergleicht rsync den
+# Inhalt (--checksum) und übernimmt die Zeit nicht (-rlpD statt -a). Mit -t
+# verlinkte --link-dest nie, denn die Zeit ändert sich mit jedem Commit.
+rsync_args() {
+  RSYNC_ARGS=(-rlpD --delete --checksum)
+  local ex
+  for ex in ${RSYNC_EXCLUDES:-}; do RSYNC_ARGS+=("--exclude=$ex"); done
+}
+
+stage() {
+  step "Stage $ID nach $RELEASES/$ID"
+  ziel vorbereiten "$ID"
+  rsync_args
+  if ziel live_vorhanden; then
+    # --link-dest: unveränderte Dateien werden Hardlinks auf die laufende Instanz.
+    RSYNC_ARGS+=("--link-dest=$LIVE/")
+  fi
+  ziel_rsync "${RSYNC_ARGS[@]}" "$EXPORT/" "$(ziel_pfad "$RELEASES/$ID/")" || die "rsync in den Stage fehlgeschlagen"
+  ziel stage "$ID"
+}
+
+dry_run() {
+  step "Dry-Run: Vergleich mit der laufenden Instanz"
+  rsync_args
+  if ziel live_vorhanden; then
+    ziel_rsync -n -i "${RSYNC_ARGS[@]}" "$EXPORT/" "$(ziel_pfad "$LIVE/")"
+  else
+    log "keine laufende Instanz. Der erste Deploy liefert $(find "$EXPORT" -type f | wc -l | tr -d ' ') Dateien aus."
+  fi
+  ok "Dry-Run fertig. Nichts verändert."
+}
+
+# ---------- Stufe 9: Protokoll ----------
+# Jeder Prod-Deploy setzt einen Git-Tag. Fehlt er, läuft der Deploy trotzdem.
+protokoll() {
+  [ "$UMGEBUNG" = production ] || return 0
+  local tag="deploy/production/$ID"
+  local -a ident=()
+  if [ -z "$(git -C "$REPO" config user.email || true)" ]; then
+    ident=(-c user.name=standout-deploy -c user.email=deploy@standout.invalid)
+  fi
+  if git -C "$REPO" "${ident[@]}" tag -a "$tag" -m "${GATE_ZEILE:-deploy $ID}" "$COMMIT" &&
+    git -C "$REPO" push -q origin "refs/tags/$tag"; then
+    ok "Tag $tag gesetzt"
+  else
+    warn "Tag $tag nicht gesetzt. Das Release läuft. Tag von Hand nachholen."
+  fi
+}
+
 # ==================================================================================
 main() {
   args_lesen "$@"
@@ -159,11 +247,30 @@ main() {
       ziel preflight
       ok "check fertig: $UMGEBUNG ist bereit"
       ;;
-    *)
+    status)
+      push_tools
+      ziel status
+      ;;
+    deploy)
       preflight_lokal
+      ID="${DEPLOY_TS:-$(date +%Y%m%d-%H%M%S)}-${COMMIT:0:7}"
       gate
       push_tools
       ziel preflight
+      build
+      if [ "$DRY_RUN" = 1 ]; then
+        dry_run
+        return 0
+      fi
+      stage
+      step "Prüfung $ID"
+      ziel verify "$ID"
+      step "Umschalten auf $ID"
+      ziel umschalten "$ID"
+      protokoll
+      ok "Deploy fertig: $ID läuft auf $UMGEBUNG"
+      ;;
+    *)
       die "$BEFEHL ist noch nicht umgesetzt"
       ;;
   esac

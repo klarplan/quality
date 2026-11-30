@@ -1,7 +1,7 @@
 // Tests der Deploy-Bibliothek, Profil «Verzeichnis». Alle Läufe gehen gegen
 // ein lokales Zielverzeichnis (ZIEL=lokal), ohne SSH.
 import assert from 'node:assert/strict'
-import { existsSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, test } from 'node:test'
 import { fixture } from './test-hilfe.mjs'
@@ -76,4 +76,126 @@ test('fehlender Pflichtschlüssel in deploy.conf bricht ab', async () => {
   const r = await f.run(['check', 'production'])
   assert.equal(r.code, 1, r.stderr)
   assert.match(r.stderr, /PRODUCTION_BASIS ist leer/)
+})
+
+// ---------- Build, Stage, Umschalten, Protokoll ----------
+
+/**
+ * Liest das RELEASE-Manifest der laufenden Instanz.
+ * @param {string} live
+ * @returns {Record<string, string>}
+ */
+function manifest(live) {
+  /** @type {Record<string, string>} */
+  const m = {}
+  for (const zeile of readFileSync(join(live, 'RELEASE'), 'utf8').split('\n')) {
+    const i = zeile.indexOf('=')
+    if (i > 0) m[zeile.slice(0, i)] = zeile.slice(i + 1)
+  }
+  return m
+}
+
+for (const umschalten of /** @type {const} */ (['mv', 'symlink'])) {
+  test(`deploy tauscht das Release (${umschalten})`, async () => {
+    const f = await neu({ umschalten })
+    f.commit({ '.gitignore': 'geheim.txt\n' })
+    writeFileSync(join(f.repo, 'geheim.txt'), 'nur lokal\n')
+    const r1 = await f.run(['deploy', 'production'])
+    assert.equal(r1.code, 0, r1.stderr)
+    const sha = f.commit({ 'index.html': 'v2\n' })
+    const r2 = await f.run(['deploy', 'production'])
+    assert.equal(r2.code, 0, r2.stderr)
+    assert.equal(readFileSync(join(f.live, 'index.html'), 'utf8'), 'v2\n')
+    const m = manifest(f.live)
+    assert.equal(m.commit, sha)
+    assert.equal(m.umgebung, 'production')
+    assert.match(m.release ?? '', new RegExp(`^\\d{8}-\\d{6}-${sha.slice(0, 7)}$`))
+    assert.equal(existsSync(join(f.live, 'geheim.txt')), false)
+  })
+
+  test(`KEEP_RELEASES: nach 7 Deploys liegen 5 Releases (${umschalten})`, async () => {
+    const f = await neu({ umschalten })
+    for (let i = 1; i <= 7; i++) {
+      f.commit({ 'index.html': `v${i + 1}\n` })
+      const r = await f.run(['deploy', 'staging'], { DEPLOY_TS: `20261130-12000${i}` })
+      assert.equal(r.code, 0, r.stderr)
+    }
+    const inaktiv = readdirSync(join(f.basis, 'releases')).length
+    assert.equal(umschalten === 'symlink' ? inaktiv : inaktiv + 1, 5)
+    assert.equal(readFileSync(join(f.live, 'index.html'), 'utf8'), 'v8\n')
+  })
+}
+
+test('production setzt Tag deploy/production/<id> im origin', async () => {
+  const f = await neu()
+  const r = await f.run(['deploy', 'production'])
+  assert.equal(r.code, 0, r.stderr)
+  const id = manifest(f.live).release
+  const tags = f.git(['ls-remote', '--tags', 'origin'])
+  assert.match(tags, new RegExp(`refs/tags/deploy/production/${id}$`, 'm'))
+})
+
+test('staging setzt keinen Tag', async () => {
+  const f = await neu()
+  const r = await f.run(['deploy', 'staging'])
+  assert.equal(r.code, 0, r.stderr)
+  assert.equal(f.git(['ls-remote', '--tags', 'origin']), '')
+})
+
+test('BUILD_LOKAL läuft im Export, BUILD_ZIEL im Stage', async () => {
+  const f = await neu({
+    conf: { BUILD_LOKAL: 'echo lokal > build-lokal.txt', BUILD_ZIEL: 'echo ziel > build-ziel.txt' },
+  })
+  const r = await f.run(['deploy', 'staging'])
+  assert.equal(r.code, 0, r.stderr)
+  assert.equal(readFileSync(join(f.live, 'build-lokal.txt'), 'utf8'), 'lokal\n')
+  assert.equal(readFileSync(join(f.live, 'build-ziel.txt'), 'utf8'), 'ziel\n')
+  assert.equal(existsSync(join(f.repo, 'build-lokal.txt')), false)
+})
+
+test('SHARED_PATHS zeigen nach shared/ und überleben den Tausch', async () => {
+  const f = await neu({ conf: { SHARED_PATHS: 'storage/ .env' } })
+  const r1 = await f.run(['deploy', 'staging'])
+  assert.equal(r1.code, 0, r1.stderr)
+  writeFileSync(join(f.live, 'storage', 'upload.txt'), 'bleibt\n')
+  f.commit({ 'index.html': 'v2\n' })
+  const r2 = await f.run(['deploy', 'staging'])
+  assert.equal(r2.code, 0, r2.stderr)
+  assert.equal(readFileSync(join(f.live, 'storage', 'upload.txt'), 'utf8'), 'bleibt\n')
+  assert.ok(existsSync(join(f.basis, 'shared', '.env')))
+})
+
+test('--dry-run ändert nichts', async () => {
+  const f = await neu()
+  const r = await f.run(['deploy', 'staging', '--dry-run'])
+  assert.equal(r.code, 0, r.stderr)
+  assert.equal(existsSync(f.live), false)
+  assert.equal(existsSync(join(f.basis, 'releases')), false)
+})
+
+test('status zeigt laufendes Release und Liste', async () => {
+  const f = await neu()
+  await f.run(['deploy', 'staging'])
+  const id = manifest(f.live).release ?? ''
+  const r = await f.run(['status', 'staging'], { GITHUB_ACTIONS: undefined })
+  assert.equal(r.code, 0, r.stderr)
+  assert.match(r.stdout, new RegExp(`release=${id}`))
+  assert.match(r.stdout, /Releases:/)
+})
+
+test('Stage verlinkt unveränderte Dateien hart auf die laufende Instanz', async () => {
+  const f = await neu()
+  const r1 = await f.run(['deploy', 'staging'])
+  assert.equal(r1.code, 0, r1.stderr)
+  const alt = manifest(f.live).release ?? ''
+  f.commit({ 'index.html': 'v2\n' })
+  const r2 = await f.run(['deploy', 'staging'])
+  assert.equal(r2.code, 0, r2.stderr)
+  const vorher = statSync(join(f.basis, 'releases', alt, 'status'))
+  const jetzt = statSync(join(f.live, 'status'))
+  assert.equal(jetzt.ino, vorher.ino)
+  assert.notEqual(
+    statSync(join(f.live, 'index.html')).ino,
+    statSync(join(f.basis, 'releases', alt, 'index.html')).ino,
+  )
 })
