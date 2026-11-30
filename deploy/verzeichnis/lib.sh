@@ -57,6 +57,8 @@ conf_laden() {
   # shellcheck source=/dev/null
   . "$CONF"
   umgebung_setzen "$ARG_UMGEBUNG"
+  LAUF_ID="$(date -u +%Y%m%d%H%M%S)-$$"
+  WERKZEUG="$STATE/lauf/$LAUF_ID"
   local n_ziel="${PRAEFIX}_ZIEL" n_url="${PRAEFIX}_URL"
   ZIEL="${!n_ziel}"
   URL="${!n_url}"
@@ -76,7 +78,7 @@ notweg_pruefen() {
 # ---------- Transport ----------
 # ziel <befehl> [args] — führt remote.sh auf dem Ziel aus.
 ziel() {
-  local skript="$STATE/remote.sh"
+  local skript="$WERKZEUG/remote.sh"
   if [ "$ZIEL" = lokal ]; then
     bash "$skript" "$@"
   else
@@ -101,15 +103,19 @@ ziel_rsync() {
   fi
 }
 
-# push_tools — remote.sh, deploy.conf und umgebung.env nach <BASIS>/.deploy/.
+# push_tools — remote.sh, deploy.conf und umgebung.env nach
+# <BASIS>/.deploy/lauf/<LAUF_ID>/. Jeder Lauf hat sein eigenes Verzeichnis. So
+# überschreibt ein zweiter Lauf nie die Werkzeuge eines laufenden.
 push_tools() {
   local tmp
   tmp="$(mktemp -d)"
-  cp "$DEPLOY_LIB/remote.sh" "$CONF" "$tmp/"
-  printf 'UMGEBUNG=%q\n' "$UMGEBUNG" >"$tmp/umgebung.env"
-  ziel_rsync -a "$tmp/" "$(ziel_pfad "$STATE/")" ||
+  mkdir -p "$tmp/lauf/$LAUF_ID"
+  cp "$DEPLOY_LIB/remote.sh" "$CONF" "$tmp/lauf/$LAUF_ID/"
+  printf 'UMGEBUNG=%q\nLAUF_ID=%q\n' "$UMGEBUNG" "$LAUF_ID" >"$tmp/lauf/$LAUF_ID/umgebung.env"
+  ziel_rsync -r "$tmp/" "$(ziel_pfad "$STATE/")" ||
     die "Werkzeuge nicht auf das Ziel kopiert. Gibt es BASIS $BASIS?"
   rm -rf "$tmp"
+  GEPUSHT=1
 }
 
 # ---------- Stufe 1: Preflight ----------
@@ -198,6 +204,8 @@ rsync_args() {
 stage() {
   step "Stage $ID nach $RELEASES/$ID"
   ziel vorbereiten "$ID"
+  # Bis zum Umschalten gilt der Stage als offen. Scheitert der Lauf, verwirft aufraeumen ihn.
+  STAGE_ID="$ID"
   rsync_args
   if ziel live_vorhanden; then
     # --link-dest: unveränderte Dateien werden Hardlinks auf die laufende Instanz.
@@ -291,13 +299,17 @@ protokoll() {
 # ---------- Sperre und Aufräumen ----------
 GESPERRT=0
 EXPORT=""
+GEPUSHT=0
+STAGE_ID=""
 aufraeumen() {
+  if [ -n "$STAGE_ID" ]; then ziel verwerfen "$STAGE_ID" || warn "Stage $STAGE_ID nicht entfernt"; fi
   if [ "$GESPERRT" = 1 ]; then ziel freigeben || warn "Sperre auf dem Ziel nicht gelöst"; fi
+  if [ "$GEPUSHT" = 1 ]; then ziel werkzeug_weg || true; fi
   if [ -n "$EXPORT" ]; then rm -rf "$EXPORT"; fi
 }
 
 sperren() {
-  ziel sperren "$(ausloeser)"
+  ziel sperren "$(ausloeser)" "${DEPLOY_SPERRE_BRECHEN:-}"
   GESPERRT=1
 }
 
@@ -348,6 +360,7 @@ main() {
       ziel verify "$ID"
       step "Umschalten auf $ID"
       ziel umschalten "$ID"
+      STAGE_ID=""
       smoke || auto_rollback
       protokoll
       ok "Deploy fertig: $ID läuft auf $UMGEBUNG"

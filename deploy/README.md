@@ -49,6 +49,8 @@ Der Deploy-Runner hat Node (über `actions/setup-node`), aber kein PHP, kein com
 
 Staging und Prod bekommen dieselben Quellen. `vendor/` entsteht aber je Ziel neu aus `composer.lock`.
 `BUILD_ZIEL` darf Dateien aus dem Artefakt nicht an Ort und Stelle ändern. Unveränderte Dateien sind Hardlinks auf die laufende Instanz. Eine Änderung träfe beide.
+Dasselbe gilt für die App selbst: Schreibt sie in eine Datei aus dem Artefakt, ändert sie auch die älteren Releases. Was die App schreibt, gehört nach `SHARED_PATHS`.
+`composer install` schreibt nur unter `vendor/`. `vendor/` kommt nicht aus `git archive` und ist darum nie verlinkt.
 
 ## Verzeichnisse auf dem Ziel
 
@@ -58,7 +60,8 @@ Staging und Prod bekommen dieselben Quellen. `vendor/` entsteht aber je Ziel neu
   current -> releases/<id>    nur UMSCHALTEN=symlink
   shared/                     Ziel der SHARED_PATHS, bleibt über alle Releases
   backups/<id>/db.sql.gz      Dump von vor dem Deploy von <id>
-  .deploy/                    remote.sh, deploy.conf, Zustand, Sperre, Logs
+  .deploy/                    Zustand (umschalten, vorher), Sperre (lock/), Logs (log/)
+  .deploy/lauf/<lauf-id>/     remote.sh und deploy.conf eines Laufs, danach entfernt
 <UMGEBUNG>_LIVE               nur UMSCHALTEN=mv: fester Pfad der laufenden Instanz
 ```
 
@@ -69,30 +72,30 @@ Staging und Prod bekommen dieselben Quellen. `vendor/` entsteht aber je Ziel neu
 Die Datei ist ein Bash-Fragment. Werte mit Leerzeichen oder `$` stehen in einfachen Anführungszeichen.
 Pflicht sind `<UMGEBUNG>_ZIEL`, `<UMGEBUNG>_BASIS` und `<UMGEBUNG>_URL` für die Umgebung des Laufs. Bei `UMSCHALTEN=mv` kommt `<UMGEBUNG>_LIVE` dazu.
 
-| Schlüssel                                   | Standard         | Bedeutung                                                                                                                                                                                                                                   |
-| ------------------------------------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `UMSCHALTEN`                                | `symlink`        | `symlink` (VPS): `<BASIS>/current` zeigt atomar auf das Release. `mv` (Shared Hosting): Das Release wird an `<UMGEBUNG>_LIVE` verschoben.                                                                                                   |
-| `STAGING_ZIEL`, `PRODUCTION_ZIEL`           | –                | SSH-Alias aus `~/.ssh/config` des Runners, z. B. ein Alias je Hoster. `lokal` heisst: kein SSH, nur für Tests.                                                                                                                              |
-| `STAGING_BASIS`, `PRODUCTION_BASIS`         | –                | Absoluter Pfad auf dem Ziel. Darunter liegen `releases/`, `shared/`, `backups/` und `.deploy/`.                                                                                                                                             |
-| `STAGING_URL`, `PRODUCTION_URL`             | –                | Öffentliche Adresse ohne `/` am Ende. Der Smoke-Test hängt die Pfade an.                                                                                                                                                                    |
-| `STAGING_LIVE`, `PRODUCTION_LIVE`           | –                | Nur bei `UMSCHALTEN=mv`: absoluter Pfad der laufenden Instanz, z. B. der Ordner unter dem Webroot.                                                                                                                                          |
-| `KEEP_RELEASES`                             | `5`              | Zahl der Releases auf dem Ziel, das laufende mitgezählt. Mindestens 2.                                                                                                                                                                      |
-| `KEEP_BACKUPS`                              | `5`              | Zahl der DB-Backups auf dem Ziel.                                                                                                                                                                                                           |
-| `BUILD_LOKAL`                               | leer             | Befehl auf dem Runner im Export von `git archive`.                                                                                                                                                                                          |
-| `BUILD_ZIEL`                                | leer             | Befehl auf dem Ziel im Stage-Verzeichnis.                                                                                                                                                                                                   |
-| `SHARED_PATHS`                              | leer             | Pfade relativ zum Release, getrennt durch Leerzeichen. Jeder Pfad wird ein Symlink nach `<BASIS>/shared/`. Ein `/` am Ende heisst Verzeichnis, sonst Datei. Beim ersten Mal kopiert der Deploy den Inhalt aus dem Release, falls vorhanden. |
-| `COPY_PATHS`                                | leer             | Pfade, die der Deploy aus der laufenden Instanz ins Release kopiert. Für Dateien, die auf dem Server gepflegt werden, wie `config/local.php` bei Mautic.                                                                                    |
-| `RSYNC_EXCLUDES`                            | leer             | Muster für `rsync --exclude`, getrennt durch Leerzeichen.                                                                                                                                                                                   |
-| `DB_DUMP_CMD`                               | leer             | Schreibt den Dump nach stdout. Leer heisst: keine DB, kein Backup, kein `--with-db`.                                                                                                                                                        |
-| `DB_DUMP_ENDE`                              | `Dump completed` | Text, den die letzte Zeile des Dumps enthalten muss. `mysqldump` schreibt `-- Dump completed on …`.                                                                                                                                         |
-| `DB_RESTORE_CMD`                            | leer             | Liest den Dump von stdin. Nötig für `rollback --with-db`.                                                                                                                                                                                   |
-| `VERIFY_CMD`                                | leer             | Prüft den Stage, z. B. ob die App bootet. Rot bricht ab, die laufende Instanz bleibt.                                                                                                                                                       |
-| `MIGRATIONS_CMD`                            | leer             | Gibt in der letzten Zeile die Zahl anstehender Migrationen aus. Grösser 0 schaltet den Wartungsmodus ein.                                                                                                                                   |
-| `MIGRATE_CMD`                               | leer             | Migration in der neuen Instanz nach dem Tausch. Rot lässt den Wartungsmodus an und endet mit Exit 1.                                                                                                                                        |
-| `CACHE_CMD`                                 | leer             | Cache leeren und aufbauen nach der Migration.                                                                                                                                                                                               |
-| `MAINTENANCE_ON_CMD`, `MAINTENANCE_OFF_CMD` | leer             | Wartungsmodus an und aus. Läuft nur bei anstehender Migration.                                                                                                                                                                              |
-| `QUIESCE_CMD`, `RESUME_CMD`                 | leer             | Crons und Worker anhalten und wieder starten. Läuft bei Deploy und Rollback.                                                                                                                                                                |
-| `SMOKE_CHECKS`                              | leer             | `"METHODE PFAD CODE"`, getrennt durch `\|`, z. B. `"GET / 200\|GET /login 200"`. Leer heisst: kein Smoke-Test, nur eine Warnung.                                                                                                            |
+| Schlüssel                                   | Standard         | Bedeutung                                                                                                                                                                                                                                                   |
+| ------------------------------------------- | ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `UMSCHALTEN`                                | `symlink`        | `symlink` (VPS): `<BASIS>/current` zeigt atomar auf das Release. `mv` (Shared Hosting): Das Release wird an `<UMGEBUNG>_LIVE` verschoben.                                                                                                                   |
+| `STAGING_ZIEL`, `PRODUCTION_ZIEL`           | –                | SSH-Alias aus `~/.ssh/config` des Runners, z. B. ein Alias je Hoster. `lokal` heisst: kein SSH, nur für Tests.                                                                                                                                              |
+| `STAGING_BASIS`, `PRODUCTION_BASIS`         | –                | Absoluter Pfad auf dem Ziel. Darunter liegen `releases/`, `shared/`, `backups/` und `.deploy/`.                                                                                                                                                             |
+| `STAGING_URL`, `PRODUCTION_URL`             | –                | Öffentliche Adresse ohne `/` am Ende. Der Smoke-Test hängt die Pfade an.                                                                                                                                                                                    |
+| `STAGING_LIVE`, `PRODUCTION_LIVE`           | –                | Nur bei `UMSCHALTEN=mv`: absoluter Pfad der laufenden Instanz, z. B. der Ordner unter dem Webroot.                                                                                                                                                          |
+| `KEEP_RELEASES`                             | `5`              | Zahl der Releases auf dem Ziel, das laufende mitgezählt. Mindestens 2.                                                                                                                                                                                      |
+| `KEEP_BACKUPS`                              | `5`              | Zahl der DB-Backups auf dem Ziel.                                                                                                                                                                                                                           |
+| `BUILD_LOKAL`                               | leer             | Befehl auf dem Runner im Export von `git archive`.                                                                                                                                                                                                          |
+| `BUILD_ZIEL`                                | leer             | Befehl auf dem Ziel im Stage-Verzeichnis.                                                                                                                                                                                                                   |
+| `SHARED_PATHS`                              | leer             | Pfade relativ zum Release, getrennt durch Leerzeichen. Jeder Pfad wird ein Symlink nach `<BASIS>/shared/`. Ein `/` am Ende heisst Verzeichnis, sonst Datei. Beim ersten Mal kopiert der Deploy den Inhalt aus der laufenden Instanz, sonst aus dem Release. |
+| `COPY_PATHS`                                | leer             | Pfade, die der Deploy aus der laufenden Instanz ins Release kopiert. Für Dateien, die auf dem Server gepflegt werden, wie `config/local.php` bei Mautic.                                                                                                    |
+| `RSYNC_EXCLUDES`                            | leer             | Muster für `rsync --exclude`, getrennt durch Leerzeichen.                                                                                                                                                                                                   |
+| `DB_DUMP_CMD`                               | leer             | Schreibt den Dump nach stdout. Leer heisst: keine DB, kein Backup, kein `--with-db`.                                                                                                                                                                        |
+| `DB_DUMP_ENDE`                              | `Dump completed` | Text, den die letzte Zeile des Dumps enthalten muss. `mysqldump` schreibt `-- Dump completed on …`.                                                                                                                                                         |
+| `DB_RESTORE_CMD`                            | leer             | Liest den Dump von stdin. Nötig für `rollback --with-db`.                                                                                                                                                                                                   |
+| `VERIFY_CMD`                                | leer             | Prüft den Stage, z. B. ob die App bootet. Rot bricht ab, die laufende Instanz bleibt.                                                                                                                                                                       |
+| `MIGRATIONS_CMD`                            | leer             | Gibt in der letzten Zeile die Zahl anstehender Migrationen aus. Grösser 0 schaltet den Wartungsmodus ein.                                                                                                                                                   |
+| `MIGRATE_CMD`                               | leer             | Migration in der neuen Instanz nach dem Tausch. Rot lässt den Wartungsmodus an und endet mit Exit 1.                                                                                                                                                        |
+| `CACHE_CMD`                                 | leer             | Cache leeren und aufbauen nach der Migration.                                                                                                                                                                                                               |
+| `MAINTENANCE_ON_CMD`, `MAINTENANCE_OFF_CMD` | leer             | Wartungsmodus an und aus. Läuft nur bei anstehender Migration.                                                                                                                                                                                              |
+| `QUIESCE_CMD`, `RESUME_CMD`                 | leer             | Crons und Worker anhalten und wieder starten. Läuft bei Deploy und Rollback.                                                                                                                                                                                |
+| `SMOKE_CHECKS`                              | leer             | `"METHODE PFAD CODE"`, getrennt durch `\|`, z. B. `"GET / 200\|GET /login 200"`. Leer heisst: kein Smoke-Test, nur eine Warnung.                                                                                                                            |
 
 Alle Befehle (`*_CMD`, `BUILD_ZIEL`) laufen mit `bash -euo pipefail`.
 Auf dem Ziel sehen sie die Variablen `DEPLOY_BASIS`, `DEPLOY_UMGEBUNG` und `DEPLOY_RELEASE`.
@@ -104,6 +107,7 @@ Auf dem Ziel sehen sie die Variablen `DEPLOY_BASIS`, `DEPLOY_UMGEBUNG` und `DEPL
 | -------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
 | `DEPLOY_NOTFALL`           | Grund für einen lokalen Lauf. Ohne den Grund laufen `deploy` und `rollback` nur auf dem Runner (`GITHUB_ACTIONS=true`). |
 | `QUALITY_DEPLOY_OVERRIDE`  | Notweg von deploy-check selbst: Das Gate darf mit Begründung rot sein.                                                  |
+| `DEPLOY_SPERRE_BRECHEN`    | `1` übernimmt eine liegengebliebene Sperre sofort. Nur setzen, wenn sicher kein Lauf mehr läuft.                        |
 | `DEPLOY_ZUSTAND_FREIGEBEN` | `1` gibt einen offenen Zustand nach Prüfung frei, siehe «Abbruch».                                                      |
 | `QUALITY_DIR`              | Pfad zum quality-Paket. Sonst sucht `bin/deploy` in `vendor/` und `node_modules/` und lädt sonst von GitHub.            |
 | `QUALITY`                  | Befehl für das Gate. Standard ist `bin/quality` des Pakets.                                                             |
@@ -142,24 +146,29 @@ bin/deploy rollback production <release-id> --with-db
 ```
 
 Der Code-Rollback ist der Normalfall. Eine Migration muss darum mit dem Code des Vorstands verträglich sein.
-`--with-db` warnt vorher und spielt den Dump ein, der direkt vor dem Deploy nach `<release-id>` entstand.
+`--with-db` warnt vorher und spielt den jüngsten Dump ein, der entstand, während `<release-id>` lief. Das ist der Stand direkt vor dem Deploy, der `<release-id>` abgelöst hat.
+Ohne ID nimmt `rollback` das vorige Release. Nach einem Abbruch im Umschalten nimmt es das alte Release aus `.deploy/umschalten`.
+Die Release-ID muss die Form `JJJJMMTT-hhmmss-<sha7>` haben. Ein Release ohne passendes `RELEASE`-Manifest ist kein Ziel für den Rollback.
 `status` zeigt die Release-IDs.
 
 ## Abbruch
 
 Ein Lauf hält eine Sperre in `.deploy/lock`. Ein zweiter Lauf auf dieselbe Umgebung bricht ab.
 Eine Sperre älter als 2 Stunden gilt als verwaist. Der nächste Lauf übernimmt sie mit einer Warnung.
+Bricht der Runner im Umschalten ab, bleibt die Sperre liegen. Ein Rollback geht dann sofort mit `DEPLOY_SPERRE_BRECHEN=1`.
+`status` und `check` reparieren keinen Zustand, solange ein anderer Lauf die Sperre hält.
+Scheitert ein Lauf vor dem Umschalten, entfernt er seinen Stage aus `releases/`.
 
 Das Umschalten läuft auf dem Ziel in einem Prozess, der ein Ende der SSH-Verbindung übersteht (Neustart des Runners um 03:00).
 Vor dem Tausch schreibt er `.deploy/umschalten`, danach löscht er die Datei.
 
-| Abbruch in                                     | Zustand                                                      | Was tun                                                                     |
-| ---------------------------------------------- | ------------------------------------------------------------ | --------------------------------------------------------------------------- |
-| Preflight, Gate, Build, Backup, Stage, Prüfung | laufende Instanz unverändert, evtl. ein Stage in `releases/` | Ursache beheben, neu deployen. Alte Stages räumt `KEEP_RELEASES` weg.       |
-| zwischen den zwei `mv` (Profil `mv`)           | `LIVE` fehlt                                                 | Der nächste Lauf (auch `status`) stellt das alte Release wieder her.        |
-| Migration oder Cache                           | neue Instanz läuft, Wartungsmodus evtl. an, Zustand offen    | `bin/deploy rollback <umgebung> <alte-id>`, nach Migration mit `--with-db`. |
-| Smoke-Test rot                                 | Auto-Rollback auf das vorige Release, Exit 1                 | Ursache beheben. Beim ersten Deploy gibt es kein voriges Release.           |
-| Sperre liegt                                   | zweiter Lauf bricht ab                                       | warten, bis der erste Lauf endet                                            |
+| Abbruch in                                     | Zustand                                                      | Was tun                                                                                |
+| ---------------------------------------------- | ------------------------------------------------------------ | -------------------------------------------------------------------------------------- |
+| Preflight, Gate, Build, Backup, Stage, Prüfung | laufende Instanz unverändert, evtl. ein Stage in `releases/` | Ursache beheben, neu deployen. Alte Stages räumt `KEEP_RELEASES` weg.                  |
+| zwischen den zwei `mv` (Profil `mv`)           | `LIVE` fehlt                                                 | Der nächste Lauf (auch `status`) stellt das alte Release wieder her.                   |
+| Migration oder Cache                           | neue Instanz läuft, Wartungsmodus evtl. an, Zustand offen    | `bin/deploy rollback <umgebung> <alte-id>`, nach Migration mit `--with-db`.            |
+| Smoke-Test rot                                 | Auto-Rollback auf das vorige Release, Exit 1                 | Ursache beheben. Beim ersten Deploy gibt es kein voriges Release.                      |
+| Sperre liegt                                   | zweiter Lauf bricht ab                                       | warten, bis der erste Lauf endet. Lief er sicher nicht mehr: `DEPLOY_SPERRE_BRECHEN=1` |
 
 Ein offener Zustand blockiert den nächsten `deploy`.
 Der Ausweg ist `rollback` oder nach der Prüfung `DEPLOY_ZUSTAND_FREIGEBEN=1`.

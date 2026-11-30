@@ -139,7 +139,10 @@ symlink_setzen() {
 tauschen() {
   local id="$1" alt="$2"
   if [ "$UMSCHALTEN" = symlink ]; then
-    symlink_setzen "releases/$id"
+    if [ -e "$BASIS/current" ] && [ ! -L "$BASIS/current" ]; then
+      die "$BASIS/current ist ein echtes Verzeichnis, kein Symlink. Verschiebe es von Hand, bevor der erste Deploy läuft."
+    fi
+    symlink_setzen "releases/$id" || die "Symlink current nicht umgehängt"
   else
     if [ -e "$LIVE" ]; then
       mv "$LIVE" "$RELEASES/$alt" || die "laufende Instanz nicht nach releases/$alt verschoben"
@@ -154,22 +157,41 @@ tauschen() {
 # geschuetzt <funktion> <args…> — Ein Abbruch der SSH-Verbindung (Neustart des
 # Runners) darf das Ziel nicht halb umgeschaltet lassen. HUP und PIPE sind darum
 # aus, und die Ausgabe geht zuerst in eine Logdatei auf dem Ziel.
+# In der Subshell gilt set -e wieder: Jeder Fehler bricht den Kern ab.
 geschuetzt() {
   local logdatei rc
   mkdir -p "$STATE/log"
   logdatei="$STATE/log/$(date +%Y%m%d-%H%M%S)-$1.log"
   trap '' HUP PIPE
   set +e
-  ("$@") >>"$logdatei" 2>&1
+  (
+    set -e
+    "$@"
+  ) >>"$logdatei" 2>&1
   rc=$?
   set -e
   cat "$logdatei" 2>/dev/null || true
+  if [ "$rc" != 0 ]; then
+    grep -E 'FEHLER|WARNUNG' "$logdatei" >&2 2>/dev/null || printf '    FEHLER: Abbruch mit Code %s, siehe %s\n' "$rc" "$logdatei" >&2
+  fi
   return "$rc"
 }
 
 # ---------- Zustand und Sperre ----------
 # Eine Sperre gilt als verwaist, wenn sie älter als SPERRE_MAX Sekunden ist.
 SPERRE_MAX=7200
+
+# fremde_sperre — Exit 0, wenn ein anderer Lauf die Sperre hält.
+fremde_sperre() {
+  [ -d "$STATE/lock" ] || return 1
+  [ "$(sed -n 's/^id=//p' "$STATE/lock/info" 2>/dev/null || true)" != "${LAUF_ID:-}" ]
+}
+
+# release_id_pruefen <id> — nur IDs, die der Deploy selbst vergibt.
+release_id_pruefen() {
+  [[ "$1" =~ ^[0-9]{8}-[0-9]{6}-[0-9a-f]{7}$ ]] || [[ "$1" =~ ^alt-[0-9]{8}-[0-9]{6}$ ]] ||
+    die "Release-ID '$1' hat nicht die Form JJJJMMTT-hhmmss-<sha7>"
+}
 
 # zustand_pruefen <streng|lax|rollback> — liest .deploy/umschalten.
 # Fehlt nach einem Abbruch LIVE (mv), stellt die Funktion das alte Release wieder her.
@@ -180,11 +202,18 @@ zustand_pruefen() {
   [ -f "$datei" ] || return 0
   neu="$(sed -n 's/^neu=//p' "$datei")"
   alt="$(sed -n 's/^alt=//p' "$datei")"
+  if fremde_sperre; then
+    # Ein anderer Lauf schaltet vielleicht gerade um. Dann ist der Zustand nicht halb.
+    warn "Sperre $STATE/lock gehört einem anderen Lauf. Zustand nicht geprüft: neu=$neu alt=${alt:-nichts}"
+    [ "$modus" = lax ] || die "Ein anderer Lauf hält die Sperre."
+    return 0
+  fi
   if [ "$UMSCHALTEN" = mv ] && [ ! -e "$LIVE" ]; then
     if [ -n "$alt" ] && [ -d "$RELEASES/$alt" ]; then
       mv "$RELEASES/$alt" "$LIVE"
       rm -f "$datei"
-      warn "halber Tausch repariert: $alt läuft wieder in $LIVE ($neu blieb im Stage)"
+      if [ -n "$neu" ] && [ "$neu" != "$alt" ]; then rm -rf "${RELEASES:?}/$neu"; fi
+      warn "halber Tausch repariert: $alt läuft wieder in $LIVE (Stage $neu entfernt)"
       return 0
     fi
     if [ -z "$alt" ]; then
@@ -230,26 +259,57 @@ cmd_preflight() {
   else
     zustand_pruefen streng
   fi
+  if [ -d "$STATE/lauf" ]; then
+    find "$STATE/lauf" -mindepth 1 -maxdepth 1 -type d -mtime +1 -exec rm -rf {} + 2>/dev/null || true
+  fi
   log "Preflight Ziel OK"
 }
 
 
 cmd_sperren() {
-  local lauf="${1:-}" seit jetzt
+  local lauf="${1:-}" brechen="${2:-}" seit jetzt
   mkdir -p "$STATE"
   if ! mkdir "$STATE/lock" 2>/dev/null; then
     seit="$(sed -n 's/^seit=//p' "$STATE/lock/info" 2>/dev/null || true)"
     jetzt="$(date +%s)"
-    if [ -n "$seit" ] && [ $((jetzt - seit)) -gt "$SPERRE_MAX" ]; then
+    if [ "$brechen" = 1 ]; then
+      warn "Sperre von $(sed -n 's/^lauf=//p' "$STATE/lock/info" 2>/dev/null || echo unbekannt) gebrochen (DEPLOY_SPERRE_BRECHEN)"
+    elif [ -n "$seit" ] && [ $((jetzt - seit)) -gt "$SPERRE_MAX" ]; then
       warn "verwaiste Sperre von $(sed -n 's/^lauf=//p' "$STATE/lock/info") übernommen"
     else
-      die "Sperre $STATE/lock: Ein anderer Lauf ist aktiv ($(sed -n 's/^lauf=//p' "$STATE/lock/info" 2>/dev/null || echo unbekannt)). Nach $((SPERRE_MAX / 3600)) Stunden gilt sie als verwaist."
+      die "Sperre $STATE/lock: Ein anderer Lauf ist aktiv ($(sed -n 's/^lauf=//p' "$STATE/lock/info" 2>/dev/null || echo unbekannt)). Nach $((SPERRE_MAX / 3600)) Stunden gilt sie als verwaist. Läuft sicher kein Lauf mehr: DEPLOY_SPERRE_BRECHEN=1."
     fi
   fi
-  printf 'seit=%s\nlauf=%s\n' "$(date +%s)" "$lauf" >"$STATE/lock/info"
+  printf 'seit=%s\nlauf=%s\nid=%s\n' "$(date +%s)" "$lauf" "${LAUF_ID:-}" >"$STATE/lock/info"
 }
 
-cmd_freigeben() { rm -rf "$STATE/lock"; }
+# freigeben — löst nur die eigene Sperre.
+cmd_freigeben() {
+  if [ -d "$STATE/lock" ] && ! fremde_sperre; then rm -rf "$STATE/lock"; fi
+}
+
+# werkzeug_weg — entfernt das Werkzeug-Verzeichnis dieses Laufs.
+cmd_werkzeug_weg() {
+  case "$HIER" in "$STATE"/lauf/*) rm -rf "${HIER:?}" ;; esac
+}
+
+# verwerfen <id> — entfernt einen Stage, der nie live ging.
+cmd_verwerfen() {
+  local id="$1" neu alt
+  [ "$(laufend)" != "$id" ] || return 0
+  if [ -f "$STATE/umschalten" ]; then
+    neu="$(sed -n 's/^neu=//p' "$STATE/umschalten")"
+    alt="$(sed -n 's/^alt=//p' "$STATE/umschalten")"
+    # Der Tausch fand nicht statt: Der Zustand ist hinfällig.
+    if [ "$neu" = "$id" ] && [ "$(laufend)" = "$alt" ]; then
+      rm -f "$STATE/umschalten"
+    fi
+  fi
+  if [ -d "$RELEASES/$id" ]; then
+    rm -rf "${RELEASES:?}/$id"
+    warn "Stage $id entfernt. Die laufende Instanz ist unverändert."
+  fi
+}
 
 cmd_vorbereiten() {
   local id="$1"
@@ -267,7 +327,9 @@ cmd_stage() {
     name="${p%/}"
     if [ ! -e "$SHARED/$name" ]; then
       mkdir -p "$(dirname "$SHARED/$name")"
-      if [ -e "$st/$name" ]; then
+      if [ -e "$LIVE/$name" ] && [ ! -L "$LIVE/$name" ]; then
+        cp -a "$LIVE/$name" "$SHARED/$name"
+      elif [ -e "$st/$name" ]; then
         cp -R "$st/$name" "$SHARED/$name"
       elif [ "$p" != "$name" ]; then
         mkdir -p "$SHARED/$name"
@@ -363,6 +425,7 @@ cmd_backup() {
     rm -rf "${dir:?}"
     die "DB-Dump unvollständig: letzte Zeile ohne '$ende'"
   fi
+  laufend >"$dir/live"
   ok "Backup: $dir ($(du -sk "$dir" | cut -f1) KB)"
   local -a alle=()
   local d
@@ -379,18 +442,16 @@ cmd_vorher() {
   head -n 1 "$STATE/vorher"
 }
 
-# dump_fuer <id> — der Dump, der vor dem Deploy nach <id> entstand: das älteste
-# Backup mit einer ID grösser als <id>.
+# dump_fuer <id> — der jüngste Dump, der entstand, während <id> lief. Das ist der
+# Stand direkt vor dem Deploy, der <id> abgelöst hat. Ein roter Deploy dazwischen
+# mit Auto-Rollback ändert daran nichts.
 dump_fuer() {
-  local d name
+  local d treffer=""
   for d in "$BACKUPS"/*; do
-    [ -f "$d/db.sql.gz" ] || continue
-    name="${d##*/}"
-    if [[ "$name" > "$1" ]]; then
-      printf '%s' "$d/db.sql.gz"
-      return 0
-    fi
+    [ -f "$d/db.sql.gz" ] && [ -f "$d/live" ] || continue
+    if [ "$(head -n 1 "$d/live")" = "$1" ]; then treffer="$d/db.sql.gz"; fi
   done
+  printf '%s' "$treffer"
 }
 
 rollback_kern() {
@@ -414,12 +475,22 @@ rollback_kern() {
 
 cmd_rollback() {
   local id="${1:-}" with_db=0 dump=""
-  zustand_pruefen rollback
   [ "${2:-}" = --with-db ] && with_db=1
+  # Nach einem Abbruch im Umschalten ist .deploy/vorher noch alt. Das richtige
+  # Ziel steht dann im Zustand.
+  if [ -z "$id" ] && [ -f "$STATE/umschalten" ]; then
+    id="$(sed -n 's/^alt=//p' "$STATE/umschalten")"
+  fi
+  zustand_pruefen rollback
   [ -n "$id" ] || id="$(cmd_vorher)"
   [ -n "$id" ] || die "kein voriges Release für den Rollback"
+  release_id_pruefen "$id"
   [ "$id" != "$(laufend)" ] || die "Release $id läuft schon"
   [ -d "$RELEASES/$id" ] || die "Release $id liegt nicht auf dem Ziel (bin/deploy status zeigt die Liste)"
+  case "$id" in
+    alt-*) ;;
+    *) [ "$(release_von "$RELEASES/$id")" = "$id" ] || die "releases/$id hat kein passendes RELEASE-Manifest" ;;
+  esac
   if [ "$with_db" = 1 ]; then
     [ -n "${DB_RESTORE_CMD:-}" ] || die "keine DB konfiguriert: DB_RESTORE_CMD ist leer"
     dump="$(dump_fuer "$id")"
@@ -471,7 +542,7 @@ umgebung_setzen "$UMGEBUNG"
 befehl="${1:-}"
 shift || true
 case "$befehl" in
-  preflight | sperren | freigeben | vorbereiten | live_vorhanden | stage | verify | umschalten | status | backup | vorher | rollback)
+  preflight | sperren | freigeben | werkzeug_weg | verwerfen | vorbereiten | live_vorhanden | stage | verify | umschalten | status | backup | vorher | rollback)
     "cmd_$befehl" "$@"
     ;;
   *) die "unbekannter Befehl auf dem Ziel: '$befehl'" ;;
