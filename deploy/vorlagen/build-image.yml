@@ -5,7 +5,7 @@
 # Trag den Job-Namen «build» in deploy.required_checks der quality.yml ein. Dann wartet
 # das Gate (quality deploy-check --wait 900) auch auf das Image dieses Commits.
 #
-# Der Job läuft auf einem GitHub-Runner (Vorschlag A in deploy/image/README.md).
+# Der Job läuft auf einem GitHub-Runner (Weg A, Entscheid 30.11.2026, siehe deploy/image/README.md).
 # Er kostet Actions-Minuten. Der Deploy-Runner hat kein Docker, quality-runner führt PR-Code aus.
 #
 # Passe IMAGE, context und file an. Alles andere bleibt.

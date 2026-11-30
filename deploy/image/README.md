@@ -30,7 +30,7 @@ Exit-Code 0 heisst Erfolg, 1 heisst Fehler, 2 heisst falscher Aufruf.
 
 Die Bibliothek baut kein Image. Sie verlangt `<IMAGE>:<commit-sha>` in GHCR mit dem Label `org.opencontainers.image.revision=<commit-sha>`.
 
-Vorschlag A (Stand 30.11.2026, noch nicht von René entschieden): Ein Build-Workflow je Repo läuft auf `ubuntu-latest` bei jedem Push auf main.
+Entscheid von René (30.11.2026): Weg A. Ein Build-Workflow je Repo läuft auf `ubuntu-latest` bei jedem Push auf main.
 Die Vorlage ist `deploy/vorlagen/build-image.yml`. Sein Job `build` steht in `deploy.required_checks` der `quality.yml`.
 So wartet das Gate auch auf das Image.
 
@@ -40,7 +40,10 @@ So wartet das Gate auch auf das Image.
 | B: `quality-runner`                      | Docker ist dort; aber derselbe Host führt PR-Code mit `NOPASSWD:ALL` aus                      |
 | C: Rootless BuildKit auf `deploy-runner` | ein Ort für alles; aber 1 vCPU und 2 GB RAM, webpack lief dort schon in einen OOM             |
 
-Unsicher: Den Verbrauch an Actions-Minuten der Org hat niemand gemessen. Die Umstellung eines Repos misst ihn vor dem Einschalten.
+Unsicher: Den Verbrauch an Actions-Minuten der Org hat niemand gemessen.
+Schritt 3 (adboard) schaltet Weg A zuerst ein und misst die Minuten einen Monat lang.
+Reicht das Kontingent knapp nicht, läuft der Build nur noch auf Knopfdruck (`workflow_dispatch`).
+Reicht es klar nicht, folgt Weg C mit einem grösseren `deploy-runner` (CPX22). Weg B bleibt verworfen.
 
 ## Die neun Stufen von `deploy`
 
