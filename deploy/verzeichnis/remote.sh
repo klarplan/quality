@@ -86,20 +86,34 @@ release_von() {
   sed -n 's/^release=//p' "$1/RELEASE" | head -n 1
 }
 
-# laufend — Release-ID der laufenden Instanz, sonst leer.
+# id_gueltig <id> — Exit 0, wenn <id> die Form hat, die der Deploy selbst vergibt.
+id_gueltig() {
+  [[ "$1" =~ ^[0-9]{8}-[0-9]{6}-([0-9a-f]{7}|vorher)$ ]]
+}
+
+# laufend — Release-ID der laufenden Instanz, sonst leer. Ein Manifest aus einem
+# früheren Ablauf (z. B. release=v1.1.0-70-g<sha>) zählt wie kein Manifest.
+# Der Tausch nennt die Instanz dann <ts>-vorher, und rollback nimmt sie an.
 laufend() {
   [ -e "$LIVE" ] || return 0
-  release_von "$LIVE"
+  local id
+  id="$(release_von "$LIVE")"
+  if id_gueltig "$id"; then printf '%s\n' "$id"; fi
 }
 
 # all_but_newest <keep> <name…> — alle ausser den <keep> neuesten (Namen beginnen
 # mit dem Zeitstempel). Ohne `head -n -N`, das nur GNU kennt.
+# Ein Name ohne gültige Release-ID sortiert nicht nach Zeit. Die Funktion zählt
+# ihn nicht und gibt ihn nie aus. Er kann der einzige Stand vor dem ersten Deploy sein.
 all_but_newest() {
   local keep="$1"
   shift
   local -a sorted=()
   local p n
-  while IFS= read -r p; do [ -n "$p" ] && sorted+=("$p"); done < <(printf '%s\n' "$@" | sort)
+  for p in "$@"; do
+    id_gueltig "$p" || warn "$p hat keine gültige Release-ID. Aufräumen lässt es liegen."
+  done
+  while IFS= read -r p; do id_gueltig "$p" && sorted+=("$p"); done < <(printf '%s\n' "$@" | sort)
   n=$((${#sorted[@]} - keep))
   [ "$n" -gt 0 ] || return 0
   printf '%s\n' "${sorted[@]:0:$n}"
@@ -199,7 +213,7 @@ fremde_sperre() {
 
 # release_id_pruefen <id> — nur IDs, die der Deploy selbst vergibt.
 release_id_pruefen() {
-  [[ "$1" =~ ^[0-9]{8}-[0-9]{6}-([0-9a-f]{7}|vorher)$ ]] ||
+  id_gueltig "$1" ||
     die "Release-ID '$1' hat nicht die Form JJJJMMTT-hhmmss-<sha7>"
 }
 
@@ -527,7 +541,10 @@ cmd_status() {
   zustand_pruefen lax
   local aktuell
   aktuell="$(laufend)"
-  if [ -f "$LIVE/RELEASE" ]; then
+  if [ -f "$LIVE/RELEASE" ] && [ -z "$aktuell" ]; then
+    log "läuft: Instanz mit altem RELEASE-Manifest (keine gültige Release-ID)"
+    sed 's/^/      /' "$LIVE/RELEASE"
+  elif [ -f "$LIVE/RELEASE" ]; then
     log "läuft:"
     sed 's/^/      /' "$LIVE/RELEASE"
   elif [ -e "$LIVE" ]; then
@@ -541,7 +558,13 @@ cmd_status() {
   for d in "$RELEASES"/*; do
     [ -e "$d" ] || continue
     name="${d##*/}"
-    if [ "$name" = "$aktuell" ]; then log "  $name (läuft)"; else log "  $name"; fi
+    if [ "$name" = "$aktuell" ]; then
+      log "  $name (läuft)"
+    elif ! id_gueltig "$name"; then
+      log "  $name (keine gültige Release-ID, Aufräumen lässt es liegen)"
+    else
+      log "  $name"
+    fi
   done
   [ "$UMSCHALTEN" = symlink ] || [ -z "$aktuell" ] || log "  $aktuell (läuft, in $LIVE)"
   log "Backups:"
