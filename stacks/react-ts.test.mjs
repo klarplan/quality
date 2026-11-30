@@ -973,6 +973,20 @@ test('fmt: ddev läuft für einen anderen Checkout — der Hinweis nennt den Gru
   assert.doesNotMatch(stderr, /starte das Projekt mit:\s+ddev start/)
 })
 
+test('fmt: Worktree vor worktree-setup.sh — der Hinweis nennt zuerst das Skript, dann npm ci', (t) => {
+  // Befund aus rankscan-website vom 29.11.2026: Die Meldung begann mit
+  // «npm ci». Dort gehört node_modules aber nur in den Container.
+  fakeDdev(t, 'running', { approot: '/anderer/checkout', listing: CONTAINER_LISTING })
+  const dir = containerOnly(t)
+  writeFileSync(join(dir, 'worktree-setup.sh'), '')
+
+  const { code, stderr } = runStep(reactTs.fmt?.(context(dir)))
+  assert.equal(code, 1)
+  const setup = stderr.indexOf('./worktree-setup.sh')
+  assert.ok(setup >= 0, stderr)
+  assert.ok(setup < stderr.indexOf('npm ci'), stderr)
+})
+
 /**
  * Setzt das ddev-Budget wie der Post-Edit-Hook, nur kürzer.
  *

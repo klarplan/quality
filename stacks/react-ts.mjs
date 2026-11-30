@@ -87,14 +87,16 @@ function uninstalledStep(ctx, name) {
   if (silent) {
     return { name: `${name} (${ctx.component.path})`, ...failingCommand(silent), cwd: ctx.dir }
   }
-  const ddev = ddevRoot
-    ? `Liegt node_modules nur im ddev-Container: ${ddevStartHint(ddevRoot)}`
-    : ''
+  // In einem ddev-Projekt kommt der ddev-Hinweis zuerst. Dort gehört
+  // node_modules oft nur in den Container, etwa in rankscan-website.
+  const host = `Installieren mit:  ${installCommand(ctx)}\n`
+  const how = ddevRoot
+    ? `Liegt node_modules nur im ddev-Container: ${ddevStartHint(ddevRoot)}` +
+      `Sonst auf dem Host. ${host}`
+    : host
   return {
     name: `${name} (${ctx.component.path})`,
-    ...failingCommand(
-      `node_modules fehlt (${ctx.component.path}).\nInstallieren mit:  ${installCommand(ctx)}\n${ddev}`,
-    ),
+    ...failingCommand(`node_modules fehlt (${ctx.component.path}).\n${how}`),
     cwd: ctx.dir,
   }
 }
