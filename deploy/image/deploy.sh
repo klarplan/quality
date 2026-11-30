@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # deploy.sh — Einstieg der Deploy-Bibliothek, Profil «Image».
 # Läuft auf dem Deploy-Runner oder im Notweg lokal. Ein Repo ruft das Skript
-# über sein dünnes bin/deploy auf. Doku: deploy/README.md im quality-Paket.
+# über sein dünnes bin/deploy auf. Doku: deploy/image/README.md im quality-Paket.
 #
 #   deploy.sh check    <staging|production>
 #   deploy.sh deploy   <staging|production> [--dry-run]

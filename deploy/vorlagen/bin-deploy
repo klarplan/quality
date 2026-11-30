@@ -8,6 +8,9 @@
 #   bin/deploy rollback <staging|production> [<release-id>] [--with-db]
 #   bin/deploy status   <staging|production>
 #
+# Das Profil steht in deploy.conf als PROFIL=image oder PROFIL=verzeichnis.
+# Fehlt der Schlüssel, gilt verzeichnis.
+#
 # Die Bibliothek kommt aus QUALITY_DIR, vendor/standout/quality oder
 # node_modules/@standout/quality. Fehlen alle drei (Deploy-Runner ohne composer),
 # lädt das Skript den Stand, den composer.lock oder package-lock.json festhält,
@@ -39,11 +42,29 @@ quality_sha() {
   printf '%s' "$sha"
 }
 
-# bibliothek — Pfad zum quality-Paket mit deploy/verzeichnis/deploy.sh.
+# profil — PROFIL aus deploy.conf, sonst verzeichnis. Exit 2 bei einem unbekannten Wert.
+profil() {
+  local p=""
+  if [ -f deploy.conf ]; then
+    p="$(sed -n "s/^PROFIL=['\"]\{0,1\}\([^'\"]*\).*/\1/p" deploy.conf | tail -n 1)"
+  fi
+  case "${p:-verzeichnis}" in
+    image | verzeichnis) printf '%s' "${p:-verzeichnis}" ;;
+    *)
+      printf '    FEHLER: deploy.conf: PROFIL ist %s, erlaubt sind image oder verzeichnis\n' "$p" >&2
+      exit 2
+      ;;
+  esac
+}
+
+# bibliothek <profil> — Pfad zum quality-Paket mit deploy/<profil>/deploy.sh.
+# Ein Paket ohne dieses Profil ist zu alt. Dann hilft nur ein neueres quality.
 bibliothek() {
-  local d
+  local profil="$1" d
   for d in "${QUALITY_DIR:-}" "$REPO/vendor/standout/quality" "$REPO/node_modules/@standout/quality"; do
-    if [ -n "$d" ] && [ -f "$d/deploy/verzeichnis/deploy.sh" ]; then
+    if [ -n "$d" ] && [ -d "$d/deploy" ]; then
+      [ -f "$d/deploy/$profil/deploy.sh" ] ||
+        die "quality in $d kennt das Profil $profil nicht. Hebe quality an."
       printf '%s' "$d"
       return 0
     fi
@@ -53,7 +74,7 @@ bibliothek() {
   [ -n "$sha" ] || die "keine quality-Version in composer.lock oder package-lock.json"
   [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || die "quality-Version '$sha' ist keine SHA mit 40 Zeichen"
   cache="${XDG_CACHE_HOME:-$HOME/.cache}/standout-quality/$sha"
-  if [ ! -f "$cache/deploy/verzeichnis/deploy.sh" ]; then
+  if [ ! -d "$cache/deploy" ]; then
     tmp="$(mktemp -d)"
     curl -fsSL -o "$tmp/quality.tar.gz" "https://github.com/klarplan/quality/archive/$sha.tar.gz" ||
       die "quality $sha nicht geladen"
@@ -64,8 +85,11 @@ bibliothek() {
     mv "$tmp/quality" "$cache"
     rm -rf "$tmp"
   fi
+  [ -f "$cache/deploy/$profil/deploy.sh" ] ||
+    die "quality ${sha:0:7} kennt das Profil $profil nicht. Hebe quality im Lockfile an."
   printf '%s' "$cache"
 }
 
-QUALITY_DIR="$(bibliothek)"
-exec bash "$QUALITY_DIR/deploy/verzeichnis/deploy.sh" "$@"
+PROFIL="$(profil)"
+QUALITY_DIR="$(bibliothek "$PROFIL")"
+exec bash "$QUALITY_DIR/deploy/$PROFIL/deploy.sh" "$@"
