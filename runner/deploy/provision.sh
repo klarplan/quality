@@ -16,6 +16,7 @@
 #     runner-loop.sh registriert ihn vor jedem Job neu.
 #
 # Was danach vorhanden ist:
+#   - 2 GB Swap, vm.swappiness 10
 #   - User deploy ohne sudo
 #   - /opt/deploy-runner: Runner-Software, job-started.sh, runner-loop.sh,
 #     ziel-schluessel.sh, login-test.sh
@@ -42,6 +43,20 @@ fi
 for f in job-started.sh runner-loop.sh deploy-runner.service ziel-schluessel.sh login-test.sh; do
   [[ -f "$HIER/$f" ]] || { echo "$f fehlt neben provision.sh." >&2; exit 1; }
 done
+
+echo "==> Swap (2 GB, swappiness 10)"
+# Ohne Swap beendete der OOM-Killer webpack im Deploy-Job (30.11.2026).
+# Gleicher Block wie in runner/provision.sh. Der Test prüft die Gleichheit.
+if ! swapon --show | grep -q /swapfile; then
+  fallocate -l 2G /swapfile
+  chmod 600 /swapfile
+  mkswap /swapfile
+  swapon /swapfile
+  grep -q '^/swapfile' /etc/fstab || echo '/swapfile none swap sw 0 0' >>/etc/fstab
+fi
+# Swap ist Reserve. Der Kernel lagert erst aus, wenn RAM knapp wird.
+echo 'vm.swappiness=10' >/etc/sysctl.d/60-swappiness.conf
+sysctl -p /etc/sysctl.d/60-swappiness.conf >/dev/null
 
 echo "==> Basispakete"
 export DEBIAN_FRONTEND=noninteractive

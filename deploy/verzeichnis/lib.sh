@@ -185,7 +185,10 @@ gate() {
 # Mit QUELLE exportiert git archive nur diesen Unterbaum. Er ist die Wurzel des Release.
 build() {
   step "Build $ID"
-  EXPORT="$(mktemp -d)"
+  # Auf einem GitHub-Runner liegt der Export unter RUNNER_TEMP, also auf der Platte.
+  # /tmp ist auf Ubuntu ab 25.10 ein tmpfs im RAM. Dort füllte BUILD_LOKAL
+  # (npm ci, webpack) den Speicher des Deploy-Runners (OOM am 30.11.2026).
+  EXPORT="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/deploy-export.XXXXXX")"
   # mktemp -d legt 0700 an. rsync -p überträgt den Modus auf releases/<id>.
   # Mit 0700 durchquert der Webserver die Instanz nicht und liefert 404.
   chmod 755 "$EXPORT" || die "chmod auf den Export fehlgeschlagen"
