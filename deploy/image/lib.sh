@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+# shellcheck source-path=SCRIPTDIR
+# lib.sh — Runner-Seite der Deploy-Bibliothek, Profil «Image». deploy.sh lädt
+# die Datei per source, nach remote.sh. Alles, was auf der Box läuft, steht in remote.sh.
+# Die Teile, die beide Profile brauchen, stehen in deploy/gemeinsam/lokal.sh.
+
+# shellcheck source=../gemeinsam/lokal.sh
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../gemeinsam/lokal.sh"
+
+# ---------- Konfiguration ----------
+conf_laden() {
+  REPO="${DEPLOY_REPO:-$PWD}"
+  CONF="$REPO/deploy.conf"
+  [ -f "$CONF" ] || die "deploy.conf fehlt in $REPO"
+  # shellcheck source=/dev/null
+  . "$CONF"
+  umgebung_setzen "$ARG_UMGEBUNG"
+  LAUF_ID="$(date -u +%Y%m%d%H%M%S)-$$"
+  WERKZEUG="$STATE/lauf/$LAUF_ID"
+  local n_ziel="${PRAEFIX}_ZIEL" n_url="${PRAEFIX}_URL"
+  ZIEL="${!n_ziel}"
+  URL="${!n_url}"
+  QUALITY="${QUALITY:-$QUALITY_ROOT/bin/quality}"
+}
+
+# ---------- Preflight auf der Box ----------
+# box_preflight — mit md5 der Compose-Datei aus dem Commit, wenn COMPOSE_LOKAL gesetzt ist.
+box_preflight() {
+  local -a args=()
+  [ "${DEPLOY_ZUSTAND_FREIGEBEN:-}" = 1 ] && args+=(--zustand-freigeben)
+  if [ -n "${COMPOSE_LOKAL:-}" ]; then
+    local tmp md5
+    tmp="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/deploy-compose.XXXXXX")"
+    git -C "$REPO" show "$COMMIT:$COMPOSE_LOKAL" >"$tmp" 2>/dev/null || {
+      rm -f "$tmp"
+      die "COMPOSE_LOKAL $COMPOSE_LOKAL fehlt in Commit ${COMMIT:0:7}"
+    }
+    md5="$(md5_von "$tmp")"
+    rm -f "$tmp"
+    args+=(--compose-md5 "$md5")
+  fi
+  ziel preflight ${args[@]+"${args[@]}"}
+}
+
+# ---------- Stufe 3: Artefakt ----------
+# artefakt — setzt DIGEST aus <IMAGE>:<COMMIT>. Die Box zieht das Image und prüft
+# das Label. Der Runner braucht so keinen eigenen GHCR-Zugang.
+artefakt() {
+  step "Artefakt $IMAGE:$COMMIT"
+  local out
+  out="$(ziel artefakt "$COMMIT")" || die "Artefakt nicht bereit. Nichts geändert."
+  DIGEST="$(tail -n 1 <<<"$out")"
+  [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || die "Die Box meldet keinen gültigen Digest: '$DIGEST'"
+  ok "Digest $DIGEST"
+}
+
+# ---------- Sperre und Aufräumen ----------
+GESPERRT=0
+GEPUSHT=0
+# aufraeumen — EXIT-Trap. Er gibt den Code des Laufs weiter. bash 3.2 meldete
+# sonst nach einem Fehler den Code des letzten Befehls im Trap, also 0.
+aufraeumen() {
+  local rc=$?
+  if [ "$GESPERRT" = 1 ]; then ziel freigeben || warn "Sperre auf der Box nicht gelöst"; fi
+  if [ "$GEPUSHT" = 1 ]; then ziel werkzeug_weg || true; fi
+  exit "$rc"
+}
+
+# ==================================================================================
+main() {
+  args_lesen "$@"
+  conf_laden
+  notweg_pruefen
+  trap aufraeumen EXIT
+
+  case "$BEFEHL" in
+    check)
+      preflight_lokal
+      gate
+      push_tools
+      box_preflight
+      artefakt
+      ok "check fertig: $UMGEBUNG ist bereit für $DIGEST"
+      ;;
+    deploy)
+      preflight_lokal
+      ID="${DEPLOY_TS:-$(date -u +%Y%m%d-%H%M%S)}-${COMMIT:0:7}"
+      gate
+      push_tools
+      sperren
+      box_preflight
+      artefakt
+      die "deploy ist noch nicht umgesetzt"
+      ;;
+    *) die "$BEFEHL ist noch nicht umgesetzt" ;;
+  esac
+}
