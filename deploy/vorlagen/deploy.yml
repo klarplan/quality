@@ -46,7 +46,7 @@ concurrency:
 
 jobs:
   deploy:
-    runs-on: [self-hosted, deploy]
+    runs-on: [deploy]
     timeout-minutes: 60
     steps:
       - name: Bestätigung prüfen
