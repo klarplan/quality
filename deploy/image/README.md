@@ -78,6 +78,8 @@ Die Bibliothek löscht keine Images auf der Box. Ein Rollback zieht einen alten 
   backups/<id>/db.sql.gz, live    Dump von vor dem Deploy von <id>, live = Release, das damals lief
 ```
 
+`backups/` und `backups/<id>/` haben 0700, `db.sql.gz` und `live` 0600. Die Bibliothek setzt die Rechte selbst, die umask der SSH-Sitzung gilt nicht.
+
 Die Compose-Datei liest den Digest aus der `.env`:
 
 ```yaml

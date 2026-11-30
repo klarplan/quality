@@ -487,18 +487,24 @@ cmd_backup() {
   }
   mkdir -p "$IMG_STATE"
   live="$(laufend_sichern)"
-  mkdir -p "$dir"
   DEPLOY_RELEASE="$id"
-  if ! hook DB_DUMP_CMD "$STACK" | gzip >"$dir/db.sql.gz"; then
-    rm -rf "${dir:?}"
-    die "DB-Dump fehlgeschlagen"
-  fi
-  local ende="${DB_DUMP_ENDE:-Dump completed}"
-  if ! gzip -dc "$dir/db.sql.gz" | tail -n 1 | grep -qF -- "$ende"; then
-    rm -rf "${dir:?}"
-    die "DB-Dump unvollständig: letzte Zeile ohne '$ende'"
-  fi
-  printf '%s\n' "$live" >"$dir/live"
+  # Der Dump enthält alle Kundendaten: Ordner 0700, Dateien 0600. Die umask
+  # der SSH-Sitzung gilt nicht, Ubuntu hat 0002.
+  (
+    umask 077
+    mkdir -p "$dir"
+    chmod 700 "$BACKUPS"
+    if ! hook DB_DUMP_CMD "$STACK" | gzip >"$dir/db.sql.gz"; then
+      rm -rf "${dir:?}"
+      die "DB-Dump fehlgeschlagen"
+    fi
+    local ende="${DB_DUMP_ENDE:-Dump completed}"
+    if ! gzip -dc "$dir/db.sql.gz" | tail -n 1 | grep -qF -- "$ende"; then
+      rm -rf "${dir:?}"
+      die "DB-Dump unvollständig: letzte Zeile ohne '$ende'"
+    fi
+    printf '%s\n' "$live" >"$dir/live"
+  )
   ok "Backup: $dir ($(du -sk "$dir" | cut -f1) KB)"
   local -a alle=()
   local d

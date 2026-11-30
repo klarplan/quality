@@ -71,6 +71,16 @@ Dasselbe gilt für die App selbst: Schreibt sie in eine Datei aus dem Artefakt, 
 
 `<BASIS>` muss auf dem Ziel bestehen. Bei `UMSCHALTEN=symlink` braucht das Ziel ein `mv` mit `-T` (GNU) oder `-h` (BSD). BusyBox-`mv` hat beides nicht. Der Deploy bricht dann vor dem Tausch ab. Bei `UMSCHALTEN=mv` muss `<UMGEBUNG>_LIVE` auf demselben Dateisystem liegen wie `<BASIS>`. Sonst wäre `mv` kein Tausch, sondern eine Kopie.
 
+Die Rechte setzt die Bibliothek selbst. Die umask der SSH-Sitzung gilt nicht, Ubuntu hat 0002.
+
+| Ordner                 | Rechte                                | Grund                                                  |
+| ---------------------- | ------------------------------------- | ------------------------------------------------------ |
+| `backups/`, `<id>/`    | 0700, Dumps 0600                      | Der Dump enthält alle Kundendaten.                     |
+| `.deploy/`             | 0700                                  | Zustand und Logs liest nur der Deploy-Benutzer.        |
+| `releases/`, `shared/` | ohne Schreibrecht für Gruppe und Welt | Der Webserver liest, nur der Deploy-Benutzer schreibt. |
+
+Jeder Deploy zieht diese Rechte nach, auch auf bestehenden Ordnern. Das Setgid-Bit bleibt stehen. Die Rechte im Release und in `shared/` darunter setzt das Repo, z. B. mit `BUILD_ZIEL`. Ein Geheimnis in `shared/` (z. B. `.my.cnf`) braucht darum einen eigenen Modus 0600.
+
 ## Schlüssel in `deploy.conf`
 
 Die Datei ist ein Bash-Fragment. Werte mit Leerzeichen oder `$` stehen in einfachen Anführungszeichen.
