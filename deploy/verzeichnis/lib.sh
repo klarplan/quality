@@ -160,6 +160,9 @@ gate() {
 build() {
   step "Build $ID"
   EXPORT="$(mktemp -d)"
+  # mktemp -d legt 0700 an. rsync -p überträgt den Modus auf releases/<id>.
+  # Mit 0700 durchquert der Webserver die Instanz nicht und liefert 404.
+  chmod 755 "$EXPORT" || die "chmod auf den Export fehlgeschlagen"
   git -C "$REPO" archive --format=tar "$COMMIT" | tar -x -C "$EXPORT" || die "git archive fehlgeschlagen"
   if [ -n "${BUILD_LOKAL:-}" ]; then
     log "BUILD_LOKAL: $BUILD_LOKAL"
