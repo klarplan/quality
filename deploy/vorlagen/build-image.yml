@@ -1,0 +1,63 @@
+# Vorlage für .github/workflows/build-image.yml eines Repos (Profil «Image»).
+# Baut das Image zu jedem Commit auf main und pusht es als <IMAGE>:<commit-sha> nach GHCR.
+# Den Deploy macht dieser Workflow nicht. Den macht bin/deploy über deploy.yml.
+#
+# Trag den Job-Namen «build» in deploy.required_checks der quality.yml ein. Dann wartet
+# das Gate (quality deploy-check --wait 900) auch auf das Image dieses Commits.
+#
+# Der Job läuft auf einem GitHub-Runner (Weg A, Entscheid 30.11.2026, siehe deploy/image/README.md).
+# Er kostet Actions-Minuten. Der Deploy-Runner hat kein Docker, quality-runner führt PR-Code aus.
+#
+# Passe IMAGE, context und file an. Alles andere bleibt.
+name: Build image
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+env:
+  IMAGE: ghcr.io/example/app
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    # Ein neuerer Commit bricht den älteren Build ab. Jeder Commit hat sein eigenes Tag,
+    # ein Überholen ändert darum kein Image eines anderen Commits.
+    concurrency:
+      group: build-${{ github.ref }}
+      cancel-in-progress: true
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      # Actions per Commit-SHA, nicht per Tag. Ein Tag lässt sich verschieben, ein SHA nicht.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      # provenance: false: Sonst entsteht ein Manifest mit Attestation. Sein Digest ist
+      # nicht der des Image, und die Digest-Prüfung auf der Box vergliche Falsches.
+      # Das Label revision prüft bin/deploy auf der Box gegen den Commit.
+      - name: Build & push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ./Dockerfile
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          tags: ${{ env.IMAGE }}:${{ github.sha }}
+          labels: org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

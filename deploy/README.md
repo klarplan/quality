@@ -3,6 +3,9 @@
 Die Bibliothek deployt ein Repo nach dem Deploy-Standard der Standout-Repos.
 Das Profil «Verzeichnis» gilt für Sites und Apps ohne Docker: Laravel, Craft CMS und Mautic auf Shared Hosting oder einem VPS.
 Den Standard beschreibt `doc/deploy-standard.md` im Repo agent-desk. Den Deploy-Runner beschreibt `doc/deploy-runner.md`.
+Das Profil «Image» für Docker-Compose-Stacks beschreibt `deploy/image/README.md`.
+`bin/deploy` liest das Profil aus `PROFIL` in `deploy.conf`. Fehlt der Schlüssel, gilt `verzeichnis`.
+Teile, die beide Profile brauchen, liegen in `deploy/gemeinsam/`: `lokal.sh` für den Runner, `ziel.sh` für das Ziel.
 
 Ein Repo liefert nur drei Dateien. Die Logik steht hier im quality-Paket.
 

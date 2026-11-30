@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck source-path=SCRIPTDIR
 # remote.sh — Ziel-Seite der Deploy-Bibliothek, Profil «Verzeichnis».
 # deploy.sh kopiert die Datei mit deploy.conf und umgebung.env nach
 # <BASIS>/.deploy/ und ruft sie dort auf:  bash <BASIS>/.deploy/remote.sh <befehl> [args]
@@ -19,15 +20,17 @@
 #   status             laufendes Release, Releases, Backups, Zustand, Platz.
 set -euo pipefail
 
-# ---------- Ausgabe ----------
-step() { printf '==> %s\n' "$*"; }
-log() { printf '    %s\n' "$*"; }
-ok() { printf '    ok: %s\n' "$*"; }
-warn() { printf '    WARNUNG: %s\n' "$*" >&2; }
-die() {
-  printf '    FEHLER: %s\n' "$*" >&2
-  exit 1
-}
+# Gemeinsame Ziel-Seite. Im Lauf-Verzeichnis liegt ziel.sh neben remote.sh,
+# im quality-Paket unter deploy/gemeinsam/.
+_hier="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [ -f "$_hier/ziel.sh" ]; then
+  # shellcheck source=../gemeinsam/ziel.sh
+  . "$_hier/ziel.sh"
+else
+  # shellcheck source=../gemeinsam/ziel.sh
+  . "$_hier/../gemeinsam/ziel.sh"
+fi
+unset _hier
 
 # ---------- Konfiguration ----------
 # umgebung_setzen <staging|production> — setzt PRAEFIX, BASIS und LIVE aus den
@@ -66,29 +69,10 @@ umgebung_setzen() {
   STATE="$BASIS/.deploy"
 }
 
-
-# ---------- Hilfen ----------
-# hook <name> <verzeichnis> — führt den Befehl aus dem Schlüssel <name> im Verzeichnis aus.
-# Leer = nichts zu tun.
-# Der Befehl sieht DEPLOY_BASIS, DEPLOY_UMGEBUNG und DEPLOY_RELEASE.
-hook() {
-  local name="$1" dir="$2" cmd="${!1:-}"
-  [ -n "$cmd" ] || return 0
-  # stderr: stdout gehört dem Befehl, beim Dump ist es der Inhalt des Backups.
-  log "$name: $cmd" >&2
-  (cd "$dir" && DEPLOY_BASIS="$BASIS" DEPLOY_UMGEBUNG="$UMGEBUNG" DEPLOY_RELEASE="${DEPLOY_RELEASE:-}" \
-    bash -euo pipefail -c "$cmd")
-}
-
 # release_von <verzeichnis> — Release-ID aus dem RELEASE-Manifest, sonst leer.
 release_von() {
   [ -f "$1/RELEASE" ] || return 0
   sed -n 's/^release=//p' "$1/RELEASE" | head -n 1
-}
-
-# id_gueltig <id> — Exit 0, wenn <id> die Form hat, die der Deploy selbst vergibt.
-id_gueltig() {
-  [[ "$1" =~ ^[0-9]{8}-[0-9]{6}-([0-9a-f]{7}|vorher)$ ]]
 }
 
 # laufend — Release-ID der laufenden Instanz, sonst leer. Ein Manifest aus einem
@@ -99,24 +83,6 @@ laufend() {
   local id
   id="$(release_von "$LIVE")"
   if id_gueltig "$id"; then printf '%s\n' "$id"; fi
-}
-
-# all_but_newest <keep> <name…> — alle ausser den <keep> neuesten (Namen beginnen
-# mit dem Zeitstempel). Ohne `head -n -N`, das nur GNU kennt.
-# Ein Name ohne gültige Release-ID sortiert nicht nach Zeit. Die Funktion zählt
-# ihn nicht und gibt ihn nie aus. Er kann der einzige Stand vor dem ersten Deploy sein.
-all_but_newest() {
-  local keep="$1"
-  shift
-  local -a sorted=()
-  local p n
-  for p in "$@"; do
-    id_gueltig "$p" || warn "$p hat keine gültige Release-ID. Aufräumen lässt es liegen."
-  done
-  while IFS= read -r p; do id_gueltig "$p" && sorted+=("$p"); done < <(printf '%s\n' "$@" | sort)
-  n=$((${#sorted[@]} - keep))
-  [ "$n" -gt 0 ] || return 0
-  printf '%s\n' "${sorted[@]:0:$n}"
 }
 
 # releases_aufraeumen — behält KEEP_RELEASES Releases, die laufende Instanz mitgezählt.
@@ -178,45 +144,7 @@ tauschen() {
   fi
 }
 
-# geschuetzt <funktion> <args…> — Ein Abbruch der SSH-Verbindung (Neustart des
-# Runners) darf das Ziel nicht halb umgeschaltet lassen. HUP und PIPE sind darum
-# aus, und die Ausgabe geht zuerst in eine Logdatei auf dem Ziel.
-# In der Subshell gilt set -e wieder: Jeder Fehler bricht den Kern ab.
-geschuetzt() {
-  local logdatei rc
-  mkdir -p "$STATE/log"
-  logdatei="$STATE/log/$(date +%Y%m%d-%H%M%S)-$1.log"
-  trap '' HUP PIPE
-  set +e
-  (
-    set -e
-    "$@"
-  ) >>"$logdatei" 2>&1
-  rc=$?
-  set -e
-  cat "$logdatei" 2>/dev/null || true
-  if [ "$rc" != 0 ]; then
-    grep -E 'FEHLER|WARNUNG' "$logdatei" >&2 2>/dev/null || printf '    FEHLER: Abbruch mit Code %s, siehe %s\n' "$rc" "$logdatei" >&2
-  fi
-  return "$rc"
-}
-
-# ---------- Zustand und Sperre ----------
-# Eine Sperre gilt als verwaist, wenn sie älter als SPERRE_MAX Sekunden ist.
-SPERRE_MAX=7200
-
-# fremde_sperre — Exit 0, wenn ein anderer Lauf die Sperre hält.
-fremde_sperre() {
-  [ -d "$STATE/lock" ] || return 1
-  [ "$(sed -n 's/^id=//p' "$STATE/lock/info" 2>/dev/null || true)" != "${LAUF_ID:-}" ]
-}
-
-# release_id_pruefen <id> — nur IDs, die der Deploy selbst vergibt.
-release_id_pruefen() {
-  id_gueltig "$1" ||
-    die "Release-ID '$1' hat nicht die Form JJJJMMTT-hhmmss-<sha7>"
-}
-
+# ---------- Zustand ----------
 # zustand_pruefen <streng|lax|rollback> — liest .deploy/umschalten.
 # Fehlt nach einem Abbruch LIVE (mv), stellt die Funktion das alte Release wieder her.
 # streng: ein anderer offener Zustand bricht ab. lax: nur eine Warnung.
@@ -287,34 +215,6 @@ cmd_preflight() {
     find "$STATE/lauf" -mindepth 1 -maxdepth 1 -type d -mtime +1 -exec rm -rf {} + 2>/dev/null || true
   fi
   log "Preflight Ziel OK"
-}
-
-
-cmd_sperren() {
-  local lauf="${1:-}" brechen="${2:-}" seit jetzt
-  mkdir -p "$STATE"
-  if ! mkdir "$STATE/lock" 2>/dev/null; then
-    seit="$(sed -n 's/^seit=//p' "$STATE/lock/info" 2>/dev/null || true)"
-    jetzt="$(date +%s)"
-    if [ "$brechen" = 1 ]; then
-      warn "Sperre von $(sed -n 's/^lauf=//p' "$STATE/lock/info" 2>/dev/null || echo unbekannt) gebrochen (DEPLOY_SPERRE_BRECHEN)"
-    elif [ -n "$seit" ] && [ $((jetzt - seit)) -gt "$SPERRE_MAX" ]; then
-      warn "verwaiste Sperre von $(sed -n 's/^lauf=//p' "$STATE/lock/info") übernommen"
-    else
-      die "Sperre $STATE/lock: Ein anderer Lauf ist aktiv ($(sed -n 's/^lauf=//p' "$STATE/lock/info" 2>/dev/null || echo unbekannt)). Nach $((SPERRE_MAX / 3600)) Stunden gilt sie als verwaist. Läuft sicher kein Lauf mehr: DEPLOY_SPERRE_BRECHEN=1."
-    fi
-  fi
-  printf 'seit=%s\nlauf=%s\nid=%s\n' "$(date +%s)" "$lauf" "${LAUF_ID:-}" >"$STATE/lock/info"
-}
-
-# freigeben — löst nur die eigene Sperre.
-cmd_freigeben() {
-  if [ -d "$STATE/lock" ] && ! fremde_sperre; then rm -rf "$STATE/lock"; fi
-}
-
-# werkzeug_weg — entfernt das Werkzeug-Verzeichnis dieses Laufs.
-cmd_werkzeug_weg() {
-  case "$HIER" in "$STATE"/lauf/*) rm -rf "${HIER:?}" ;; esac
 }
 
 # verwerfen <id> — entfernt einen Stage, der nie live ging.

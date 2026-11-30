@@ -1,10 +1,11 @@
-# Vorlage für .github/workflows/deploy.yml eines Repos (Profil «Verzeichnis»).
+# Vorlage für .github/workflows/deploy.yml eines Repos. Sie gilt für beide Profile,
+# Profil «Verzeichnis» und Profil «Image». bin/deploy liest das Profil aus deploy.conf.
 # Kopiere die Datei unverändert. Der Dateiname muss deploy.yml sein: Der
 # Job-Start-Hook des Deploy-Runners lässt nur diesen Workflow zu, nur über
 # workflow_dispatch und nur auf refs/heads/main. Einen anderen Auslöser gibt es nicht.
 #
 # Die Logik steht in bin/deploy. Der Workflow ist nur der Knopf.
-# Doku: deploy/README.md im quality-Paket.
+# Doku: deploy/README.md und deploy/image/README.md im quality-Paket.
 name: Deploy
 
 on:
@@ -83,6 +84,7 @@ jobs:
 
       # Node für quality deploy-check und für BUILD_LOKAL (Assets).
       # PHP und composer gibt es auf dem Runner nicht. composer läuft über BUILD_ZIEL auf dem Ziel.
+      # Profil «Image»: Der Runner braucht kein Docker. Die Box zieht das Image selbst.
       - uses: actions/setup-node@v4
         with:
           node-version: 24
