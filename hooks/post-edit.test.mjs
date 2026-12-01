@@ -124,6 +124,11 @@ for (const haengt of /** @type {const} */ (['describe', 'ls'])) {
     // am 01.12.2026: Unter Last mass sie den Prozessstart mit und war rot,
     // obwohl der Hook korrekt meldete. Geprüft wird stattdessen, dass die
     // ddev-Grenze des Hooks auslöst und den hängenden Aufruf beendet.
+    //
+    // Befund vom 01.12.2026: Bei "ls" war der Test unter Last rot (Exit 0
+    // nach 10 s). fmt und lint starteten für die Meldung je einen eigenen
+    // Node-Prozess, jeder 1,4 bis 2,5 s. Seither gibt der Runner die Meldung
+    // direkt aus. Siehe failingCommand in lib/tools.mjs.
     const where = projekt(t, haengt)
     const run = hook(where)
 
