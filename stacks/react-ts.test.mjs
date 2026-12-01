@@ -541,6 +541,13 @@ esac
 `,
   )
   chmodSync(join(bin, 'ddev'), 0o755)
+  // macOS prüft ein neues Skript beim ersten Start. Gemessen am 01.12.2026:
+  // der erste Start brauchte 148 ms, unter Last bis 419 ms, jeder weitere
+  // 3 ms. Das sprengte die 300 ms aus shortDdevBudget. Der Test zählte dann
+  // keinen Aufruf. Darum startet der Helfer das Skript hier einmal vorab.
+  // «warmup» trifft keinen Zweig im Skript.
+  execFileSync(join(bin, 'ddev'), ['warmup'])
+  rmSync(log, { force: true })
   const path = process.env.PATH
   process.env.PATH = bin
   t.after(() => {
@@ -1017,6 +1024,9 @@ for (const hang of /** @type {const} */ (['describe', 'ls'])) {
     assert.ok(Date.now() - start < 5000)
     assert.equal(code, 1)
     assert.match(stderr, /ddev antwortet nicht/)
+    // Die Meldung nennt den hängenden Aufruf. Riss die Grenze schon beim
+    // Aufruf davor, wird diese Prüfung rot und nennt den falschen Aufruf.
+    assert.match(stderr, hang === 'ls' ? /«ddev exec \S+» kam nach/ : /«ddev describe» kam nach/)
     assert.doesNotMatch(stderr, /ddev start/)
     assert.doesNotMatch(stderr, /node_modules fehlt/)
     // Nach dem ersten Timeout fragt quality ddev nicht noch einmal.
