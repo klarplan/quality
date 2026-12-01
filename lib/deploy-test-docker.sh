@@ -5,12 +5,41 @@
 #                         (<name> ist der letzte Teil des Image-Namens)
 #   container/<dienst>    Digest, mit dem der Dienst zuletzt gestartet wurde
 #   health/<digest>       healthy | unhealthy | none (Standard healthy)
+#   lokal/<id>            ein lokales Image: je Zeile ein Name (<image>:<tag> oder <image>@<digest>).
+#                         <id> ist sha256 von «id:<digest>», ohne Präfix sha256:.
+#   rmi-rot               liegt die Datei da, scheitert jedes docker rmi.
 # compose-Befehle laufen im Stack-Ordner und lesen dort .env und compose.json.
 # Jeder Dienst nennt sein Image als <image>@${VAR}. VAR steht in der .env.
 set -euo pipefail
 F="$FAKE_DOCKER_DIR"
 printf '%s\n' "$*" >>"$F/docker.log"
 in_registry() { grep -rqxF "digest=$1" "$F/registry" 2>/dev/null; }
+
+# lokal_id <digest> — Image-ID ohne Präfix sha256:, wie im Fixture.
+lokal_id() { python3 -c 'import hashlib, sys; print(hashlib.sha256(("id:" + sys.argv[1]).encode()).hexdigest())' "$1"; }
+
+# lokal_neu <name> <digest> — legt das Image an oder gibt ihm einen weiteren Namen.
+lokal_neu() {
+  local datei
+  mkdir -p "$F/lokal"
+  datei="$F/lokal/$(lokal_id "$2")"
+  touch "$datei"
+  grep -qxF -- "$1" "$datei" || printf '%s\n' "$1" >>"$datei"
+}
+
+# lokal_datei <ref> — Datei zu einer ID (sha256:…) oder einem Namen. Exit 1, wenn es keine gibt.
+lokal_datei() {
+  local f
+  case "$1" in
+    sha256:*) f="$F/lokal/${1#sha256:}" ;;
+    *) f="$(grep -lxF -- "$1" "$F"/lokal/* 2>/dev/null | head -n 1)" || true ;;
+  esac
+  [ -n "$f" ] && [ -f "$f" ] || return 1
+  printf '%s' "$f"
+}
+
+# repo_von <name> — Name ohne :tag oder @digest.
+repo_von() { awk '{ n = $0; sub(/[:@][^\/]*$/, "", n); print n }' <<<"$1"; }
 
 # stack <aktion> <envdatei> [dienst…] — wertet compose.json mit der env-Datei aus.
 #   config   compose.json mit eingesetzten Werten
@@ -56,9 +85,10 @@ if [ "$1" = compose ]; then
     config) stack config "$envdatei" ;;
     pull)
       zeilen="$(stack digests "$envdatei" "$@")"
-      while read -r _ _ d; do
+      while read -r _ img d; do
         [ -n "$d" ] || continue
         in_registry "$d" || { echo "manifest unknown: $d" >&2; exit 1; }
+        lokal_neu "$img@$d" "$d"
       done <<<"$zeilen" ;;
     up)
       shift
@@ -86,14 +116,62 @@ case "$1" in
   version) echo "Docker version 99" ;;
   pull)
     ref="${*: -1}"
-    [ -f "$(registry_datei "$ref")" ] || { echo "manifest unknown: $ref" >&2; exit 1; } ;;
+    datei="$(registry_datei "$ref")"
+    [ -f "$datei" ] || { echo "manifest unknown: $ref" >&2; exit 1; }
+    d="$(sed -n 's/^digest=//p' "$datei")"
+    lokal_neu "$ref" "$d"
+    lokal_neu "${ref%:*}@$d" "$d" ;;
+  ps)
+    # docker ps -aq: Container-IDs sind im Fake die Dienstnamen.
+    ls "$F/container" ;;
+  images)
+    # docker images --no-trunc --format '{{.Repository}} {{.ID}}'
+    for datei in "$F"/lokal/*; do
+      [ -f "$datei" ] || continue
+      while IFS= read -r n; do
+        [ -n "$n" ] && printf '%s sha256:%s\n' "$(repo_von "$n")" "${datei##*/}"
+      done <"$datei"
+    done ;;
+  rmi)
+    [ ! -e "$F/rmi-rot" ] || { echo "Error response from daemon: rmi rot" >&2; exit 1; }
+    shift
+    for n in "$@"; do
+      datei="$(lokal_datei "$n")" || { echo "No such image: $n" >&2; exit 1; }
+      rest="$(grep -vxF -- "$n" "$datei" || true)"
+      if [ -z "$rest" ]; then
+        for c in "$F"/container/*; do
+          if [ "$(lokal_id "$(cat "$c")")" = "${datei##*/}" ]; then
+            echo "conflict: unable to remove repository reference $n (container ${c##*/} is using it)" >&2
+            exit 1
+          fi
+        done
+        rm -f "$datei"
+      else
+        printf '%s\n' "$rest" >"$datei"
+      fi
+    done ;;
   image)
+    if [ "${3:-}" = -f ]; then
+      # docker image inspect -f <format> <ref>: {{.Id}} oder die Namen.
+      datei="$(lokal_datei "$5")" || { echo "No such image: $5" >&2; exit 1; }
+      case "$4" in
+        *.Id*) printf 'sha256:%s\n' "${datei##*/}" ;;
+        *) cat "$datei" ;;
+      esac
+      exit 0
+    fi
     datei="$(registry_datei "$3")"
     [ -f "$datei" ] || { echo "No such image: $3" >&2; exit 1; }
     d="$(sed -n 's/^digest=//p' "$datei")"
     r="$(sed -n 's/^revision=//p' "$datei")"
     printf '[{"RepoDigests":["%s@%s"],"Config":{"Labels":{"org.opencontainers.image.revision":"%s"}}}]\n' "${3%:*}" "$d" "$r" ;;
   inspect)
+    if [ "$2" = -f ]; then
+      # docker inspect -f '{{.Image}}' <container…>: Image-ID je Container.
+      shift 3
+      for c in "$@"; do printf 'sha256:%s\n' "$(lokal_id "$(cat "$F/container/$c")")"; done
+      exit 0
+    fi
     d="$(cat "$F/container/$2")"
     image="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["services"][sys.argv[2]]["image"].split("@")[0])' "$FAKE_STACK/compose.json" "$2")"
     h="$(cat "$F/health/$d" 2>/dev/null || echo healthy)"

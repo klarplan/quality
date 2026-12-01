@@ -55,13 +55,16 @@ Reicht es klar nicht, folgt Weg C mit einem grösseren `deploy-runner` (CPX22). 
 6. **Prüfung:** Der Release-Eintrag `releases/<id>` entsteht. Er hält Commit, Image, Digest, Zeit, Auslöser und Gate.
 7. **Umschalten:** `QUIESCE_CMD`, Zeile `DIGEST_VAR` in `<STACK>/.env` atomar tauschen, `docker compose up -d` der Dienste, `MIGRATE_CMD`, Health-Wait, Digest-Prüfung je Container, `RESUME_CMD`, `NACH_UP_CMD`.
 8. **Smoke-Test:** `SMOKE_CHECKS` gegen die URL der Umgebung. Rot im Smoke-Test oder im Umschalten startet den vorigen Digest wieder und endet mit Exit 1.
-9. **Protokoll:** `aktuell` und `vorher` zeigen auf Release-IDs. Jeder Prod-Deploy setzt den Git-Tag `deploy/production/<id>` und pusht ihn. Mit `DEPLOY_CONF` heisst er `deploy/production/<name>/<id>`.
+9. **Protokoll:** `aktuell` und `vorher` zeigen auf Release-IDs. Jeder Prod-Deploy setzt den Git-Tag `deploy/production/<id>` und pusht ihn. Mit `DEPLOY_CONF` heisst er `deploy/production/<name>/<id>`. Mit `IMAGES_AUFRAEUMEN=1` löscht die Box danach alte Images von `IMAGE`.
 
 Der Backup läuft nach dem Stage. Die Zahl der Migrationen kennt erst das neue Image.
 Die Dienste kommen aus `docker compose config` auf der Box: alle Dienste, deren Image `IMAGE` ist. Eine Liste in `deploy.conf` gibt es nicht. Eine gepflegte Liste vergass am 18.08.2026 den Dienst `meta-scheduler`.
 Die Release-ID hat die Form `<JJJJMMTT-hhmmss>-<sha7>`, die Zeit in UTC.
 Läuft beim ersten Deploy schon ein Digest aus der `.env`, wird er zum Release `<JJJJMMTT-hhmmss>-vorher`. Er ist das Ziel für den ersten Rollback.
-Die Bibliothek löscht keine Images auf der Box. Ein Rollback zieht einen alten Digest bei Bedarf neu aus GHCR.
+Die Box zieht per Digest. Ein altes Image heisst danach `<IMAGE>@sha256:…` ohne Tag, und `docker image prune` lässt es liegen. Bei adboard blieben so rund 120 MB pro Deploy.
+Mit `IMAGES_AUFRAEUMEN=1` löscht die Box nach dem Protokoll jedes Image von `IMAGE`, das weder ein Container nutzt noch ein Release-Eintrag nennt. Die Digests der `KEEP_RELEASES` Einträge bleiben lokal.
+Gelöscht wird mit `docker rmi` ohne `-f`, nur mit den Namen von `IMAGE`. Ein Fehler ist nur eine Warnung. Ohne den Schlüssel löscht die Bibliothek keine Images.
+Ein Rollback auf einen älteren Digest zieht ihn bei Bedarf neu aus GHCR.
 
 ## Zustand auf der Box
 
@@ -105,6 +108,7 @@ Pflicht sind `PROFIL`, `IMAGE`, `DIGEST_VAR` und `<UMGEBUNG>_ZIEL`, `<UMGEBUNG>_
 | `COMPOSE_LOKAL`                     | leer             | Compose-Datei im Repo. Der Preflight vergleicht sie per md5 mit `<STACK>/docker-compose.yml`. Leer heisst: kein Vergleich.                                 |
 | `KEEP_RELEASES`                     | `5`              | Zahl der Release-Einträge, das laufende mitgezählt. Mindestens 2.                                                                                          |
 | `KEEP_BACKUPS`                      | `5`              | Zahl der DB-Backups.                                                                                                                                       |
+| `IMAGES_AUFRAEUMEN`                 | `0`              | `1` löscht nach dem Deploy alte Images von `IMAGE` auf der Box. Behalten: Images laufender oder gestoppter Container und die Digests in `releases/`.       |
 | `HEALTH_TIMEOUT`                    | `120`            | Sekunden, die der Health-Wait je Dienst auf `healthy` wartet.                                                                                              |
 | `HEALTH_INTERVALL`                  | `4`              | Sekunden zwischen zwei Abfragen im Health-Wait.                                                                                                            |
 | `PULL_PAUSE`                        | `10`             | Pause zwischen den drei Versuchen von `docker pull`: Versuch × `PULL_PAUSE` Sekunden.                                                                      |
