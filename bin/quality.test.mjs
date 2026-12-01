@@ -273,3 +273,39 @@ test('gate startet nie init, auch bevor es umgesetzt ist', () => {
   assert.doesNotMatch(output, /init misst selbst/)
   rmSync(dir, { recursive: true, force: true })
 })
+
+/*
+ * Ab v0.2.48 braucht der Tamper-Job im Push-Lauf `permissions: actions: read`.
+ * Ein Update von quality ändert beim Konsumenten nur das Lockfile. Das lokale
+ * Gate warnt darum vor dem Push, ohne den Exit-Code zu ändern (01.12.2026).
+ */
+test('tamper warnt vor einem Workflow ohne actions: read und bleibt grün', () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'quality-rechte-')))
+  try {
+    git(['init', '-q', '-b', 'main'], dir)
+    git(['config', 'user.email', 'test@example.com'], dir)
+    git(['config', 'user.name', 'Test'], dir)
+    writeFileSync(
+      join(dir, 'quality.yml'),
+      'version: 1\nlevel: standard\nbaseline: false\ncomponents:\n  - { path: ".", stack: react-ts }\n',
+    )
+    mkdirSync(join(dir, '.github', 'workflows'), { recursive: true })
+    writeFileSync(
+      join(dir, '.github', 'workflows', 'ci.yml'),
+      'on:\n  push:\njobs:\n  quality:\n    runs-on: ubuntu-latest\n    permissions:\n      contents: read\n' +
+        '    steps:\n      - name: Tamper-Check\n        env:\n          GITHUB_TOKEN: x\n' +
+        '        run: vendor/bin/quality tamper --base "$BASE"\n',
+    )
+    git(['add', '-A'], dir)
+    git(['commit', '-qm', 'Basis'], dir)
+
+    const { output, code } = quality(dir, ['tamper'])
+
+    assert.equal(code, 0, output)
+    assert.match(output, /\.github\/workflows\/ci\.yml, Job quality/)
+    assert.match(output, /actions: read/)
+    assert.match(output, /Quality-Exception/)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

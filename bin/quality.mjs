@@ -8,6 +8,7 @@ import { ConfigError, loadConfig } from '../lib/config.mjs'
 import { exitAfterFlush } from '../lib/exit.mjs'
 import { filesForComponent, filesForVerb } from '../lib/files.mjs'
 import { c, runSteps, summarize } from '../lib/run.mjs'
+import { pruefeWorkflowRechte } from '../lib/workflow-rechte.mjs'
 import { YamlError } from '../lib/yaml.mjs'
 import {
   assertRevisionExists,
@@ -586,9 +587,28 @@ async function runStage(stageName, options) {
       process.stderr.write(c.red(`Tamper-Check nicht möglich: ${messageOf(err)}\n`))
       code = Math.max(code, 2)
     }
+    warneWorkflowRechte(config.root)
   }
 
   return code
+}
+
+/**
+ * Warnt, wenn dem Tamper-Job im Workflow ein Recht für den Push-Lauf fehlt.
+ * Ändert den Exit-Code nicht. Siehe lib/workflow-rechte.mjs.
+ *
+ * @param {string} root
+ */
+function warneWorkflowRechte(root) {
+  const hinweise = pruefeWorkflowRechte(root)
+  if (hinweise.length === 0) return
+  const zeilen = hinweise.map((h) => `  ${h.datei}, Job ${h.job}: ${h.text}\n`).join('')
+  process.stdout.write(
+    c.yellow(
+      `\nHinweis: Der Push-Lauf auf main wird rot. Der Tamper-Check sucht dort den letzten grünen Lauf.\n${zeilen}` +
+        `  Die Änderung am Workflow braucht einen Quality-Exception-Trailer.\n`,
+    ),
+  )
 }
 
 main()
