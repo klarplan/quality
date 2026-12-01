@@ -55,16 +55,17 @@ Reicht es klar nicht, folgt Weg C mit einem grösseren `deploy-runner` (CPX22). 
 6. **Prüfung:** Der Release-Eintrag `releases/<id>` entsteht. Er hält Commit, Image, Digest, Zeit, Auslöser und Gate.
 7. **Umschalten:** `QUIESCE_CMD`, Zeile `DIGEST_VAR` in `<STACK>/.env` atomar tauschen, `docker compose up -d` der Dienste, `MIGRATE_CMD`, Health-Wait, Digest-Prüfung je Container, `RESUME_CMD`, `NACH_UP_CMD`.
 8. **Smoke-Test:** `SMOKE_CHECKS` gegen die URL der Umgebung. Rot im Smoke-Test oder im Umschalten startet den vorigen Digest wieder und endet mit Exit 1.
-9. **Protokoll:** `aktuell` und `vorher` zeigen auf Release-IDs. Jeder Prod-Deploy setzt den Git-Tag `deploy/production/<id>` und pusht ihn. Mit `DEPLOY_CONF` heisst er `deploy/production/<name>/<id>`. Mit `IMAGES_AUFRAEUMEN=1` löscht die Box danach alte Images von `IMAGE`.
+9. **Protokoll:** `aktuell` und `vorher` zeigen auf Release-IDs. Jeder Prod-Deploy setzt den Git-Tag `deploy/production/<id>` und pusht ihn. Mit `DEPLOY_CONF` heisst er `deploy/production/<name>/<id>`. Danach löscht die Box alte Images von `IMAGE`, ausser mit `IMAGES_AUFRAEUMEN=0`.
 
 Der Backup läuft nach dem Stage. Die Zahl der Migrationen kennt erst das neue Image.
 Die Dienste kommen aus `docker compose config` auf der Box: alle Dienste, deren Image `IMAGE` ist. Eine Liste in `deploy.conf` gibt es nicht. Eine gepflegte Liste vergass am 18.08.2026 den Dienst `meta-scheduler`.
 Die Release-ID hat die Form `<JJJJMMTT-hhmmss>-<sha7>`, die Zeit in UTC.
 Läuft beim ersten Deploy schon ein Digest aus der `.env`, wird er zum Release `<JJJJMMTT-hhmmss>-vorher`. Er ist das Ziel für den ersten Rollback.
 Die Box zieht per Digest. Ein altes Image heisst danach `<IMAGE>@sha256:…` ohne Tag, und `docker image prune` lässt es liegen. Bei adboard blieben so rund 120 MB pro Deploy.
-Mit `IMAGES_AUFRAEUMEN=1` löscht die Box nach dem Protokoll jedes Image von `IMAGE`, das weder ein Container nutzt noch ein Release-Eintrag nennt. Die Digests der `KEEP_RELEASES` Einträge bleiben lokal.
-Gelöscht wird mit `docker rmi` ohne `-f`, nur mit den Namen von `IMAGE`. Ein Fehler ist nur eine Warnung. Ohne den Schlüssel löscht die Bibliothek keine Images.
+Nach dem Protokoll löscht die Box jedes Image von `IMAGE`, das weder ein Container nutzt noch ein Release-Eintrag nennt. Die Digests der `KEEP_RELEASES` Einträge bleiben lokal.
+Gelöscht wird mit `docker rmi` ohne `-f`, nur mit den Namen von `IMAGE`. Ein Fehler ist nur eine Warnung. `IMAGES_AUFRAEUMEN=0` schaltet den Schritt ab.
 Ein Rollback auf einen älteren Digest zieht ihn bei Bedarf neu aus GHCR.
+Laufen Staging und Production auf derselben Box mit demselben `IMAGE`, sieht jeder Lauf nur die Release-Einträge seines eigenen Stacks. Das vorige Image des anderen Stacks kann dann verschwinden. Sein Rollback zieht es neu aus GHCR. Das scheitert nur, wenn GHCR das Image schon gelöscht hat.
 
 ## Zustand auf der Box
 
@@ -96,32 +97,32 @@ services:
 Die Datei ist ein Bash-Fragment. Werte mit Leerzeichen oder `$` stehen in einfachen Anführungszeichen.
 Pflicht sind `PROFIL`, `IMAGE`, `DIGEST_VAR` und `<UMGEBUNG>_ZIEL`, `<UMGEBUNG>_STACK`, `<UMGEBUNG>_URL` für die Umgebung des Laufs.
 
-| Schlüssel                           | Standard         | Bedeutung                                                                                                                                                  |
-| ----------------------------------- | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `PROFIL`                            | `verzeichnis`    | `image` wählt dieses Profil. `bin/deploy` liest den Schlüssel.                                                                                             |
-| `QUALITY_LOCK_DIR`                  | `.`              | Ordner relativ zum Repo mit Lockfile und `vendor/` oder `node_modules/`. Nur `bin/deploy` liest den Schlüssel.                                             |
-| `IMAGE`                             | –                | Image in GHCR ohne Tag, z. B. `ghcr.io/standout-ch/<repo>`.                                                                                                |
-| `DIGEST_VAR`                        | –                | Variable in `<STACK>/.env`, die die Compose-Datei liest. Fehlt die Zeile, kommt sie ans Ende. Alle anderen Zeilen bleiben.                                 |
-| `STAGING_ZIEL`, `PRODUCTION_ZIEL`   | –                | SSH-Alias aus `~/.ssh/config` des Runners. `lokal` heisst: kein SSH, nur für Tests.                                                                        |
-| `STAGING_STACK`, `PRODUCTION_STACK` | –                | Absoluter Pfad des Compose-Ordners auf der Box.                                                                                                            |
-| `STAGING_URL`, `PRODUCTION_URL`     | –                | Öffentliche Adresse ohne `/` am Ende. Der Smoke-Test hängt die Pfade an.                                                                                   |
-| `COMPOSE_LOKAL`                     | leer             | Compose-Datei im Repo. Der Preflight vergleicht sie per md5 mit `<STACK>/docker-compose.yml`. Leer heisst: kein Vergleich.                                 |
-| `KEEP_RELEASES`                     | `5`              | Zahl der Release-Einträge, das laufende mitgezählt. Mindestens 2.                                                                                          |
-| `KEEP_BACKUPS`                      | `5`              | Zahl der DB-Backups.                                                                                                                                       |
-| `IMAGES_AUFRAEUMEN`                 | `0`              | `1` löscht nach dem Deploy alte Images von `IMAGE` auf der Box. Behalten: Images laufender oder gestoppter Container und die Digests in `releases/`.       |
-| `HEALTH_TIMEOUT`                    | `120`            | Sekunden, die der Health-Wait je Dienst auf `healthy` wartet.                                                                                              |
-| `HEALTH_INTERVALL`                  | `4`              | Sekunden zwischen zwei Abfragen im Health-Wait.                                                                                                            |
-| `PULL_PAUSE`                        | `10`             | Pause zwischen den drei Versuchen von `docker pull`: Versuch × `PULL_PAUSE` Sekunden.                                                                      |
-| `DOCKER_WARTEN_MAX`                 | `600`            | Sekunden, die die Box vor Pull, Start und Rollback auf fremde Docker-Läufe wartet. Danach Abbruch ohne Änderung. `0` schaltet das Warten ab.               |
-| `DOCKER_WARTEN_INTERVALL`           | `5`              | Sekunden zwischen zwei Abfragen beim Warten auf fremde Docker-Läufe.                                                                                       |
-| `DB_DUMP_CMD`                       | leer             | Schreibt den Dump nach stdout. Läuft im Stack-Ordner. Leer heisst: keine DB, kein Backup, kein `--with-db`.                                                |
-| `DB_DUMP_ENDE`                      | `Dump completed` | Text der letzten Inhaltszeile des Dumps. Postgres: `PostgreSQL database dump complete`. MySQL: `Dump completed`.                                           |
-| `DB_RESTORE_CMD`                    | leer             | Liest den Dump von stdin. Nötig für `rollback --with-db`.                                                                                                  |
-| `MIGRATIONS_CMD`                    | leer             | Gibt in der letzten Zeile die Zahl anstehender Migrationen aus. Sieht `DEPLOY_REF`. Leer heisst: unbekannt, also Dump. Scheitert er, bricht der Deploy ab. |
-| `MIGRATE_CMD`                       | leer             | Migration nach `docker compose up -d`. Leer, wenn das Image beim Start selbst migriert (adboard).                                                          |
-| `QUIESCE_CMD`, `RESUME_CMD`         | leer             | Worker anhalten und wieder starten. Läuft bei Deploy und Rollback.                                                                                         |
-| `NACH_UP_CMD`                       | leer             | Läuft nach dem Health-Wait, z. B. ein Nachzieh-Sync. Ein Fehler ist nur eine Warnung.                                                                      |
-| `SMOKE_CHECKS`                      | leer             | `"METHODE PFAD CODE"`, getrennt durch `\|`, z. B. `"GET / 200\|GET /up 200"`. Leer heisst: kein Smoke-Test, nur eine Warnung.                              |
+| Schlüssel                           | Standard         | Bedeutung                                                                                                                                                                  |
+| ----------------------------------- | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PROFIL`                            | `verzeichnis`    | `image` wählt dieses Profil. `bin/deploy` liest den Schlüssel.                                                                                                             |
+| `QUALITY_LOCK_DIR`                  | `.`              | Ordner relativ zum Repo mit Lockfile und `vendor/` oder `node_modules/`. Nur `bin/deploy` liest den Schlüssel.                                                             |
+| `IMAGE`                             | –                | Image in GHCR ohne Tag, z. B. `ghcr.io/standout-ch/<repo>`.                                                                                                                |
+| `DIGEST_VAR`                        | –                | Variable in `<STACK>/.env`, die die Compose-Datei liest. Fehlt die Zeile, kommt sie ans Ende. Alle anderen Zeilen bleiben.                                                 |
+| `STAGING_ZIEL`, `PRODUCTION_ZIEL`   | –                | SSH-Alias aus `~/.ssh/config` des Runners. `lokal` heisst: kein SSH, nur für Tests.                                                                                        |
+| `STAGING_STACK`, `PRODUCTION_STACK` | –                | Absoluter Pfad des Compose-Ordners auf der Box.                                                                                                                            |
+| `STAGING_URL`, `PRODUCTION_URL`     | –                | Öffentliche Adresse ohne `/` am Ende. Der Smoke-Test hängt die Pfade an.                                                                                                   |
+| `COMPOSE_LOKAL`                     | leer             | Compose-Datei im Repo. Der Preflight vergleicht sie per md5 mit `<STACK>/docker-compose.yml`. Leer heisst: kein Vergleich.                                                 |
+| `KEEP_RELEASES`                     | `5`              | Zahl der Release-Einträge, das laufende mitgezählt. Mindestens 2.                                                                                                          |
+| `KEEP_BACKUPS`                      | `5`              | Zahl der DB-Backups.                                                                                                                                                       |
+| `IMAGES_AUFRAEUMEN`                 | `1`              | `1` löscht nach dem Deploy alte Images von `IMAGE` auf der Box. `0` lässt sie liegen. Behalten: Images laufender oder gestoppter Container und die Digests in `releases/`. |
+| `HEALTH_TIMEOUT`                    | `120`            | Sekunden, die der Health-Wait je Dienst auf `healthy` wartet.                                                                                                              |
+| `HEALTH_INTERVALL`                  | `4`              | Sekunden zwischen zwei Abfragen im Health-Wait.                                                                                                                            |
+| `PULL_PAUSE`                        | `10`             | Pause zwischen den drei Versuchen von `docker pull`: Versuch × `PULL_PAUSE` Sekunden.                                                                                      |
+| `DOCKER_WARTEN_MAX`                 | `600`            | Sekunden, die die Box vor Pull, Start und Rollback auf fremde Docker-Läufe wartet. Danach Abbruch ohne Änderung. `0` schaltet das Warten ab.                               |
+| `DOCKER_WARTEN_INTERVALL`           | `5`              | Sekunden zwischen zwei Abfragen beim Warten auf fremde Docker-Läufe.                                                                                                       |
+| `DB_DUMP_CMD`                       | leer             | Schreibt den Dump nach stdout. Läuft im Stack-Ordner. Leer heisst: keine DB, kein Backup, kein `--with-db`.                                                                |
+| `DB_DUMP_ENDE`                      | `Dump completed` | Text der letzten Inhaltszeile des Dumps. Postgres: `PostgreSQL database dump complete`. MySQL: `Dump completed`.                                                           |
+| `DB_RESTORE_CMD`                    | leer             | Liest den Dump von stdin. Nötig für `rollback --with-db`.                                                                                                                  |
+| `MIGRATIONS_CMD`                    | leer             | Gibt in der letzten Zeile die Zahl anstehender Migrationen aus. Sieht `DEPLOY_REF`. Leer heisst: unbekannt, also Dump. Scheitert er, bricht der Deploy ab.                 |
+| `MIGRATE_CMD`                       | leer             | Migration nach `docker compose up -d`. Leer, wenn das Image beim Start selbst migriert (adboard).                                                                          |
+| `QUIESCE_CMD`, `RESUME_CMD`         | leer             | Worker anhalten und wieder starten. Läuft bei Deploy und Rollback.                                                                                                         |
+| `NACH_UP_CMD`                       | leer             | Läuft nach dem Health-Wait, z. B. ein Nachzieh-Sync. Ein Fehler ist nur eine Warnung.                                                                                      |
+| `SMOKE_CHECKS`                      | leer             | `"METHODE PFAD CODE"`, getrennt durch `\|`, z. B. `"GET / 200\|GET /up 200"`. Leer heisst: kein Smoke-Test, nur eine Warnung.                                              |
 
 Alle Befehle laufen auf der Box im Stack-Ordner mit `bash -euo pipefail`.
 Sie sehen `DEPLOY_BASIS` (gleich dem Stack-Ordner), `DEPLOY_UMGEBUNG`, `DEPLOY_RELEASE` und `DEPLOY_REF` (`<IMAGE>@<digest>` des Image, das gerade startet).

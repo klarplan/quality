@@ -150,7 +150,7 @@ rollback_befehl() {
 }
 
 # ---------- Nach Stufe 9: alte Images ----------
-# images_aufraeumen — nur mit IMAGES_AUFRAEUMEN=1. Ein Fehler ist nur eine Warnung:
+# images_aufraeumen — ausser mit IMAGES_AUFRAEUMEN=0. Ein Fehler ist nur eine Warnung:
 # Das neue Release läuft schon, und ein liegengebliebenes Image schadet nicht.
 images_aufraeumen() {
   [ "$IMAGES_AUFRAEUMEN" = 1 ] || return 0
