@@ -89,8 +89,9 @@ function lage({ inhalt = 'export const a = 2\n' } = {}) {
  */
 function quality(dir, args, env) {
   // Ein CC_INTEGRATION_BASE aus der Umgebung des Testlaufs darf nicht mitlaufen.
+  // Ein Push-Lauf der eigenen CI soll hier nicht die GitHub-API fragen.
   /** @type {NodeJS.ProcessEnv} */
-  const fullEnv = { ...process.env, NO_COLOR: '1' }
+  const fullEnv = { ...process.env, NO_COLOR: '1', GITHUB_EVENT_NAME: '' }
   delete fullEnv.CC_INTEGRATION_BASE
   Object.assign(fullEnv, env)
   try {

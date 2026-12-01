@@ -637,6 +637,20 @@ Die Vorlagen in `examples/` setzen beides über eine `BASE`-Variable am Schritt.
 Beim Push blockiert der Check nichts — der Push ist da schon passiert. Er macht
 die Änderung sichtbar und färbt `main` rot.
 
+**Im Push-Lauf zählt der letzte grüne Stand.** War der Lauf auf dem Stand vor
+dem Push rot, liegt die rote Änderung vor `github.event.before`. Ein Vergleich
+nur gegen diesen Stand sähe sie nicht mehr. Ein leerer Folge-Commit ohne
+Trailer machte `main` dann grün (Befund vom 30.11.2026, seit v0.2.48 behoben).
+Der Check fragt deshalb die GitHub-API nach den grünen Push-Läufen desselben
+Workflows auf diesem Branch. Er vergleicht gegen den letzten Commit mit grünem
+Lauf auf dem First-Parent-Pfad. Ein Trailer im erweiterten Bereich begründet
+die Änderung, auch in einem leeren Folge-Commit.
+
+Der Schritt braucht dafür `GITHUB_TOKEN` und am Job `permissions: actions: read`.
+Fehlt die Auskunft oder gibt es in 200 Commits keinen grünen Stand, wird der
+Check rot und nennt den Grund. `quality` erkennt den Push-Lauf an
+`GITHUB_EVENT_NAME=push`.
+
 Zwei Grenzen, ehrlich benannt: Beim allerersten Push eines Branches gibt es
 keinen Stand davor (`github.event.before` ist dann der Null-SHA); der Check
 überspringt sich mit einem Hinweis. Nach einem Force-Push auf `main` existiert

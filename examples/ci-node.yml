@@ -15,6 +15,9 @@ jobs:
     # gitleaks-action — die Action ist raus, das Recht damit auch.
     permissions:
       contents: read
+      # Der Tamper-Check sucht im Push-Lauf den letzten grünen Lauf dieses
+      # Workflows auf main. Ohne das Recht wird er rot.
+      actions: read
     steps:
       - uses: actions/checkout@v4
         with:
@@ -62,8 +65,9 @@ jobs:
           # Beim ersten Push ist das der Null-SHA — der Check überspringt dann.
           BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event.before }}
           LOCKFILE: pnpm-lock.yaml
-          # Die GitHub-API bestätigt jeden Bot-Commit über seine Signatur.
-          # Braucht nur `contents: read`.
+          # Die GitHub-API bestätigt jeden Bot-Commit über seine Signatur
+          # (`contents: read`) und nennt im Push-Lauf den letzten grünen
+          # Stand (`actions: read`).
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
