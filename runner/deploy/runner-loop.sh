@@ -204,6 +204,8 @@ cache_holen() {
   fi
   if [[ -d $ablage && ! -L $ablage ]]; then
     mv "$ablage" "$slot" || return 1
+    # Ein früherer Job dieses Repos könnte den Modus geöffnet haben.
+    chmod 0700 "$slot" || return 1
   else
     install -d -m 0700 "$slot" || return 1
     besitz "$user" "$slot" || return 1
@@ -320,8 +322,8 @@ main() {
   if [[ ${1:-} == "aufraeumen" ]]; then
     rolle_pruefen
     reste_beenden "$RUNNER_USER" || true
-    cache_zurueck "$RUNNER_USER"
     schluessel_entziehen "$RUNNER_USER"
+    cache_zurueck "$RUNNER_USER" || true
     spuren_loeschen "$RUNNER_USER"
     return 0
   fi
@@ -371,8 +373,11 @@ main() {
   wait "$pid" || rc=$?
 
   reste_beenden "$RUNNER_USER" || true
-  cache_zurueck "$RUNNER_USER"
   schluessel_entziehen "$RUNNER_USER"
+  cache_zurueck "$RUNNER_USER" || true
+  # Spart dem find danach den Abstieg in node_modules und _work.
+  cd /
+  rm -rf "$RUN_DIR"
   spuren_loeschen "$RUNNER_USER"
   return "$rc"
 }

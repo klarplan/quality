@@ -73,6 +73,12 @@ root_besitz() {
   chown -h root:root "$1"
 }
 
+# root_baum <pfad>: Gibt den Pfad samt Inhalt root und setzt ihn auf 0700.
+root_baum() {
+  chown -R -h root:root "$1"
+  chmod 0700 "$1"
+}
+
 # home_neu <home> <lauf_ssh> <sicherung>: Das Home des Runner-Users gehört
 # root und enthält nur den Link .ssh auf den Laufzeit-Ordner. Ein Job kann
 # dort nichts ablegen. Das Home des Jobs liegt in RUN_DIR (runner-loop.sh).
@@ -87,6 +93,9 @@ home_neu() {
       return 0
     fi
     mv "$home" "$sicherung"
+    # mv behält den Besitzer. Ohne root_baum gehörte die Sicherung dem User,
+    # und spuren_loeschen (runner-loop.sh) löschte sie beim ersten Job.
+    root_baum "$sicherung"
   fi
   install -d -m 0755 "$home"
   root_besitz "$home"
@@ -201,12 +210,21 @@ printf 'root\n' >/etc/cron.allow
 printf 'root\n' >/etc/at.allow
 chmod 0644 /etc/cron.allow /etc/at.allow
 
-if [[ -f /etc/deploy-runner/app.env && -f /etc/deploy-runner/app.pem ]]; then
-  systemctl restart deploy-runner
-  systemctl restart deploy-runner-rollback
-else
-  echo "    app.env oder app.pem fehlt in /etc/deploy-runner. Die Dienste starten noch nicht."
-fi
+echo "==> Kein Linger und keine logind-Aktion für deploy und deploy-rb"
+# polkit erlaubt Linger sonst jedem User (set-self-linger: allow_any yes).
+# Mit Linger startet logind ein systemd --user ausserhalb der Sandbox des
+# Dienstes. Die Units sperren zusätzlich den System-Bus.
+install -d -m 0755 /etc/polkit-1/rules.d
+cat >/etc/polkit-1/rules.d/10-deploy-runner.rules <<'EOF'
+// Geschrieben von provision.sh (Deploy-Runner). Keine logind-Aktion für die Runner-User.
+polkit.addRule(function (action, subject) {
+  if (action.id.indexOf("org.freedesktop.login1.") === 0 &&
+      (subject.user === "deploy" || subject.user === "deploy-rb")) {
+    return polkit.Result.NO;
+  }
+});
+EOF
+loginctl disable-linger deploy deploy-rb 2>/dev/null || true
 
 echo "==> Journal auf 500 MB begrenzt"
 install -d /etc/systemd/journald.conf.d
@@ -268,6 +286,15 @@ for u in deploy deploy-rb; do
     exit 1
   fi
 done
+
+echo "==> Dienste starten"
+# Zuletzt: erst wenn Home, Cache, cron, polkit und SSH-Sperre stehen.
+if [[ -f /etc/deploy-runner/app.env && -f /etc/deploy-runner/app.pem ]]; then
+  systemctl restart deploy-runner
+  systemctl restart deploy-runner-rollback
+else
+  echo "    app.env oder app.pem fehlt in /etc/deploy-runner. Die Dienste starten noch nicht."
+fi
 
 echo "Fertig. Nächste Schritte: app.env und app.pem nach /etc/deploy-runner."
 echo "Dann ziele.conf und repo-ziele.conf nach $BASE und ziel-schluessel.sh als root."
