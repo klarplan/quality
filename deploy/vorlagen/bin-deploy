@@ -17,8 +17,9 @@
 #
 # Die Bibliothek kommt aus QUALITY_DIR, vendor/standout/quality oder
 # node_modules/@standout/quality. Fehlen alle drei (Deploy-Runner ohne composer),
-# lädt das Skript den Stand, den composer.lock oder package-lock.json festhält,
-# von GitHub. Die SHA im Lockfile bestimmt den Stand. Ein Branch-Name gilt nicht.
+# lädt das Skript den Stand, den composer.lock, package-lock.json oder
+# pnpm-lock.yaml festhält, von GitHub. Die SHA im Lockfile bestimmt den Stand.
+# Ein Branch-Name gilt nicht.
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -42,6 +43,11 @@ quality_sha() {
   if [ -z "$sha" ] && [ -f package-lock.json ]; then
     sha="$(jq -r '(.packages["node_modules/@standout/quality"].resolved // "")
       | ((capture("#(?<s>[^#]+)$") | .s) // "")' package-lock.json)"
+  fi
+  # pnpm-lock.yaml ist YAML. sed liest den Schlüssel der Paketzeile:
+  # «  '@standout/quality@https://codeload.github.com/klarplan/quality/tar.gz/<sha>':»
+  if [ -z "$sha" ] && [ -f pnpm-lock.yaml ]; then
+    sha="$(sed -n "s#^  '@standout/quality@https://codeload\.github\.com/klarplan/quality/tar\.gz/\([0-9a-f]\{40\}\)':.*#\1#p" pnpm-lock.yaml | head -n 1)"
   fi
   printf '%s' "$sha"
 }
@@ -99,7 +105,7 @@ bibliothek() {
   done
   local sha cache tmp
   sha="$(quality_sha)"
-  [ -n "$sha" ] || die "keine quality-Version in composer.lock oder package-lock.json"
+  [ -n "$sha" ] || die "keine quality-Version in composer.lock, package-lock.json oder pnpm-lock.yaml"
   [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || die "quality-Version '$sha' ist keine SHA mit 40 Zeichen"
   cache="${XDG_CACHE_HOME:-$HOME/.cache}/standout-quality/$sha"
   if [ ! -d "$cache/deploy" ]; then
