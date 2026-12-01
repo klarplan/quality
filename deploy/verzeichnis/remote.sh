@@ -14,7 +14,9 @@
 #   stage <id>         SHARED_PATHS verlinken, COPY_PATHS kopieren, BUILD_ZIEL ausführen.
 #   verify <id>        RELEASE prüfen, VERIFY_CMD, anstehende Migrationen zeigen.
 #   umschalten <id>    Tausch mit Migration und Cache, danach alte Releases aufräumen.
-#   backup <id>        DB-Dump nach backups/<id>/db.sql.gz, auf Vollständigkeit geprüft.
+#   backup <id> [--nur-bei-migration]
+#                      DB-Dump nach backups/<id>/db.sql.gz, auf Vollständigkeit geprüft.
+#                      Mit --nur-bei-migration nur, wenn im Stage eine Migration ansteht.
 #   vorher             ID des vorigen Release (leer, wenn es keines gibt).
 #   rollback <id> [--with-db]   Tausch zurück auf releases/<id>, optional mit Dump.
 #   status             laufendes Release, Releases, Backups, Zustand, Platz.
@@ -204,6 +206,9 @@ cmd_preflight() {
     fs_basis="$(df -P "$BASIS" | awk 'NR==2{print $1}')"
     [ "$fs_live" = "$fs_basis" ] || die "LIVE und BASIS liegen auf verschiedenen Dateisystemen. mv wäre kein Tausch."
   fi
+  if [ "${BACKUP_NUR_BEI_MIGRATION:-}" = 1 ] && [ -z "${MIGRATIONS_CMD:-}" ]; then
+    die "deploy.conf: BACKUP_NUR_BEI_MIGRATION braucht MIGRATIONS_CMD. Sonst zieht der Deploy nie ein Backup."
+  fi
   if [ "${1:-}" = --zustand-freigeben ] && [ -f "$STATE/umschalten" ]; then
     warn "offener Zustand freigegeben (DEPLOY_ZUSTAND_FREIGEBEN): $(tr '\n' ' ' <"$STATE/umschalten")"
     zustand_pruefen lax
@@ -294,37 +299,62 @@ cmd_stage() {
   ok "Stage $id steht"
 }
 
-# anstehende_migrationen <verzeichnis> — Zahl aus MIGRATIONS_CMD, sonst 0.
+# anstehende_migrationen <verzeichnis> — Zahl aus MIGRATIONS_CMD, ohne den Schlüssel 0.
+# Ist der Befehl rot oder fehlt die Zahl in der letzten Zeile, endet die Funktion mit Exit 1.
+# Sie läuft in $(…). Dort greift set -e nicht. Jeder Aufruf prüft darum den Exit-Code.
 anstehende_migrationen() {
-  [ -n "${MIGRATIONS_CMD:-}" ] || {
+  if [ -z "${MIGRATIONS_CMD:-}" ]; then
     echo 0
     return 0
-  }
-  local n
-  n="$(cd "$1" && hook_bash "$MIGRATIONS_CMD" | tail -n 1 | tr -dc '0-9')"
-  echo "${n:-0}"
+  fi
+  local ausgabe zahl
+  if ! ausgabe="$(hook MIGRATIONS_CMD "$1")"; then
+    printf '    FEHLER: MIGRATIONS_CMD rot im Release %s\n' "${1##*/}" >&2
+    return 1
+  fi
+  zahl="$(printf '%s\n' "$ausgabe" | tail -n 1 | tr -d '[:space:]')"
+  if ! [[ "$zahl" =~ ^[0-9]+$ ]]; then
+    printf "    FEHLER: MIGRATIONS_CMD gibt in der letzten Zeile keine Zahl aus, sondern '%s'\n" "$zahl" >&2
+    return 1
+  fi
+  echo "$zahl"
 }
 
 cmd_verify() {
-  local id="$1" st="$RELEASES/$1"
+  local id="$1" st="$RELEASES/$1" migrationen
   [ -d "$st" ] || die "Stage $st fehlt"
+  DEPLOY_RELEASE="$id"
   [ "$(release_von "$st")" = "$id" ] || die "RELEASE-Manifest im Stage fehlt oder passt nicht zu $id"
   hook VERIFY_CMD "$st" || die "VERIFY_CMD rot im Stage $id. Die laufende Instanz ist unverändert."
-  log "anstehende Migrationen: $(anstehende_migrationen "$st")"
+  migrationen="$(anstehende_migrationen "$st")" ||
+    die "MIGRATIONS_CMD rot oder ohne Zahl. Die laufende Instanz ist unverändert."
+  log "anstehende Migrationen: $migrationen"
   ok "Prüfung $id OK"
 }
 
+# wartung_an — MAINTENANCE_ON_CMD in der laufenden Instanz, vor dem Tausch.
+# Rot: RESUME_CMD gibt die Worker aus QUIESCE_CMD wieder frei. Der Zustand fällt weg,
+# denn es gab keinen Tausch. Danach Abbruch.
+wartung_an() {
+  hook MAINTENANCE_ON_CMD "$LIVE" && return 0
+  hook RESUME_CMD "$LIVE" || warn "RESUME_CMD fehlgeschlagen"
+  rm -f "$STATE/umschalten"
+  die "MAINTENANCE_ON_CMD fehlgeschlagen. Kein Tausch, die laufende Instanz ist unverändert."
+}
+
 # umschalten_kern <id> — läuft in einer Subshell mit Ausgabe in die Logdatei.
+# Die Zahl der Migrationen kommt vor QUIESCE_CMD: Ein Abbruch lässt die Worker laufen.
 umschalten_kern() {
   local id="$1" alt migrationen wartung=0
+  migrationen="$(anstehende_migrationen "$RELEASES/$id")" ||
+    die "MIGRATIONS_CMD rot oder ohne Zahl. Die laufende Instanz ist unverändert."
   alt="$(laufend)"
   if [ -e "$LIVE" ] && [ -z "$alt" ]; then alt="$(date -u +%Y%m%d-%H%M%S)-vorher"; fi
   printf 'neu=%s\nalt=%s\n' "$id" "$alt" >"$STATE/umschalten"
 
   if [ -e "$LIVE" ]; then hook QUIESCE_CMD "$LIVE"; fi
-  migrationen="$(anstehende_migrationen "$RELEASES/$id")"
   if [ "$migrationen" -gt 0 ] && [ -n "${MAINTENANCE_ON_CMD:-}" ] && [ -e "$LIVE" ]; then
-    hook MAINTENANCE_ON_CMD "$LIVE"
+    wartung_an
     wartung=1
   fi
   tauschen "$id" "$alt"
@@ -348,10 +378,20 @@ cmd_umschalten() {
 }
 
 cmd_backup() {
-  local id="$1" dir="$BACKUPS/$1" quelle="$BASIS"
+  local id="$1" dir="$BACKUPS/$1" quelle="$BASIS" zahl
   if [ -z "${DB_DUMP_CMD:-}" ]; then
     log "keine DB konfiguriert (DB_DUMP_CMD leer), kein Backup"
     return 0
+  fi
+  if [ "${2:-}" = --nur-bei-migration ]; then
+    DEPLOY_RELEASE="$id"
+    zahl="$(anstehende_migrationen "$RELEASES/$id")" ||
+      die "MIGRATIONS_CMD rot oder ohne Zahl. Die laufende Instanz ist unverändert."
+    if [ "$zahl" = 0 ]; then
+      log "keine anstehende Migration, kein Backup (BACKUP_NUR_BEI_MIGRATION)"
+      return 0
+    fi
+    log "anstehende Migrationen: $zahl, Backup vor dem Umschalten"
   fi
   [ -e "$LIVE" ] && quelle="$LIVE"
   DEPLOY_RELEASE="$id"
@@ -360,17 +400,7 @@ cmd_backup() {
     umask 077
     mkdir -p "$dir"
     chmod 700 "$BACKUPS"
-    if ! hook DB_DUMP_CMD "$quelle" | gzip >"$dir/db.sql.gz"; then
-      rm -rf "${dir:?}"
-      die "DB-Dump fehlgeschlagen"
-    fi
-    local ende="${DB_DUMP_ENDE:-Dump completed}"
-    if ! dump_ende_pruefen "$dir/db.sql.gz" "$ende"; then
-      local zeile
-      zeile="$(dump_inhaltsende "$dir/db.sql.gz" | cut -c 1-120)"
-      rm -rf "${dir:?}"
-      die "DB-Dump unvollständig: letzte Inhaltszeile ohne '$ende': '$zeile'"
-    fi
+    dump_schreiben "$quelle" "$dir"
     laufend >"$dir/live"
   )
   ok "Backup: $dir ($(du -sk "$dir" | cut -f1) KB)"
@@ -401,19 +431,31 @@ dump_fuer() {
   printf '%s' "$treffer"
 }
 
+# rollback_kern <id> <with_db> <dump> <auto> — läuft wie umschalten_kern in einer Subshell.
+# Mit --with-db schaltet der Rollback den Wartungsmodus wie ein Deploy mit Migration:
+# MAINTENANCE_ON_CMD vor dem Tausch in der alten Instanz, MAINTENANCE_OFF_CMD nach dem
+# Restore in der Ziel-Instanz. Während des Restore beantwortet so kein Code die Anfragen.
 rollback_kern() {
-  local id="$1" with_db="$2" dump="$3" auto="$4" aktuell
+  local id="$1" with_db="$2" dump="$3" auto="$4" aktuell wartung=0
   aktuell="$(laufend)"
   if [ -e "$LIVE" ] && [ -z "$aktuell" ]; then aktuell="$(date -u +%Y%m%d-%H%M%S)-vorher"; fi
   printf 'neu=%s\nalt=%s\n' "$id" "$aktuell" >"$STATE/umschalten"
   if [ -e "$LIVE" ]; then hook QUIESCE_CMD "$LIVE"; fi
+  if [ "$with_db" = 1 ] && [ -n "${MAINTENANCE_ON_CMD:-}" ] && [ -e "$LIVE" ]; then
+    wartung_an
+    wartung=1
+  fi
   tauschen "$id" "$aktuell"
   log "Rollback: läuft jetzt $id, vorher ${aktuell:-nichts}"
   if [ "$with_db" = 1 ]; then
-    gzip -dc "$dump" | hook DB_RESTORE_CMD "$LIVE" || die "DB-Restore aus $dump fehlgeschlagen"
+    if ! gzip -dc "$dump" | hook DB_RESTORE_CMD "$LIVE"; then
+      if [ "$wartung" = 1 ]; then die "DB-Restore aus $dump fehlgeschlagen. Wartungsmodus bleibt an."; fi
+      die "DB-Restore aus $dump fehlgeschlagen"
+    fi
     log "DB aus $dump eingespielt"
   fi
   hook CACHE_CMD "$LIVE" || warn "CACHE_CMD fehlgeschlagen"
+  if [ "$wartung" = 1 ]; then hook MAINTENANCE_OFF_CMD "$LIVE" || warn "MAINTENANCE_OFF_CMD fehlgeschlagen"; fi
   hook RESUME_CMD "$LIVE" || warn "RESUME_CMD fehlgeschlagen"
   if [ "$auto" = 1 ]; then
     # Das rote Release ist kein sinnvolles Ziel für den nächsten Rollback.
@@ -452,7 +494,7 @@ cmd_rollback() {
   if [ "$with_db" = 1 ]; then
     [ -n "${DB_RESTORE_CMD:-}" ] || die "keine DB konfiguriert: DB_RESTORE_CMD ist leer"
     dump="$(dump_fuer "$id")"
-    [ -n "$dump" ] || die "kein Dump nach Release $id in $BACKUPS"
+    [ -n "$dump" ] || die "Kein Dump nach Release $id in $BACKUPS. Ein Deploy ohne anstehende Migration zieht kein Backup (Verzeichnis mit BACKUP_NUR_BEI_MIGRATION, Image immer). Die DB passt dann ohne Restore zu $id. Einen älteren Stand liefert nur das Backup ausserhalb des Deploys."
   fi
   DEPLOY_RELEASE="$id"
   geschuetzt rollback_kern "$id" "$with_db" "$dump" "$auto"

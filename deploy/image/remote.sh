@@ -611,17 +611,7 @@ cmd_backup() {
     umask 077
     mkdir -p "$dir"
     chmod 700 "$BACKUPS"
-    if ! hook DB_DUMP_CMD "$STACK" | gzip >"$dir/db.sql.gz"; then
-      rm -rf "${dir:?}"
-      die "DB-Dump fehlgeschlagen"
-    fi
-    local ende="${DB_DUMP_ENDE:-Dump completed}"
-    if ! dump_ende_pruefen "$dir/db.sql.gz" "$ende"; then
-      local zeile
-      zeile="$(dump_inhaltsende "$dir/db.sql.gz" | cut -c 1-120)"
-      rm -rf "${dir:?}"
-      die "DB-Dump unvollständig: letzte Inhaltszeile ohne '$ende': '$zeile'"
-    fi
+    dump_schreiben "$STACK" "$dir"
     printf '%s\n' "$live" >"$dir/live"
   )
   ok "Backup: $dir ($(du -sk "$dir" | cut -f1) KB)"
@@ -765,7 +755,7 @@ cmd_rollback() {
   if [ "$with_db" = 1 ]; then
     [ -n "${DB_RESTORE_CMD:-}" ] || die "keine DB konfiguriert: DB_RESTORE_CMD ist leer"
     dump="$(dump_fuer "$id")"
-    [ -n "$dump" ] || die "kein Dump nach Release $id in $BACKUPS"
+    [ -n "$dump" ] || die "Kein Dump nach Release $id in $BACKUPS. Ein Deploy ohne anstehende Migration zieht kein Backup (Verzeichnis mit BACKUP_NUR_BEI_MIGRATION, Image immer). Die DB passt dann ohne Restore zu $id. Einen älteren Stand liefert nur das Backup ausserhalb des Deploys."
   fi
   DEPLOY_RELEASE="$id"
   docker_ruhig_warten || exit 1
