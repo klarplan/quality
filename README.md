@@ -651,6 +651,28 @@ Fehlt die Auskunft oder gibt es in 200 Commits keinen grünen Stand, wird der
 Check rot und nennt den Grund. `quality` erkennt den Push-Lauf an
 `GITHUB_EVENT_NAME=push`.
 
+**Upgrade auf v0.2.48 oder neuer:** Das Update ändert nur das Lockfile, nicht
+deinen Workflow. Ergänze im Job mit dem Tamper-Schritt das Recht und am Schritt
+das Token:
+
+```yaml
+jobs:
+  quality:
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Tamper-Check
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+```
+
+Der Workflow ist ein geschützter Pfad. Der Commit braucht darum einen Trailer
+`Quality-Exception(protected.changed): <Begründung>`. Jede Stufe mit
+Tamper-Check (`fast`, `task`, `full`, `tamper`, `gate`) liest `.github/workflows/` und
+gibt einen gelben Hinweis aus, wenn Recht oder Token fehlen. Der Exit-Code
+bleibt dabei gleich.
+
 Zwei Grenzen, ehrlich benannt: Beim allerersten Push eines Branches gibt es
 keinen Stand davor (`github.event.before` ist dann der Null-SHA); der Check
 überspringt sich mit einem Hinweis. Nach einem Force-Push auf `main` existiert
