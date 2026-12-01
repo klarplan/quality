@@ -19,6 +19,8 @@ on:
 jobs:
   audit:
     runs-on: ubuntu-latest
+    # Ohne Frist läuft ein Hänger bis zur GitHub-Grenze von 6 h.
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:

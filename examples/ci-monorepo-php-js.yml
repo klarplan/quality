@@ -28,6 +28,8 @@ jobs:
     # einen Fix auf den Dependabot-Zweig, ist er der actor. Die Pakete
     # stammen trotzdem vom Bot.
     runs-on: ${{ github.event.pull_request.user.type == 'Bot' && 'ubuntu-latest' || fromJSON('["self-hosted","linux"]') }}
+    # Ohne Frist läuft ein Hänger bis zur GitHub-Grenze von 6 h.
+    timeout-minutes: 45
     # Nur Lesen. `pull-requests: write` stand hier für die PR-Kommentare von
     # gitleaks-action — die Action ist raus, das Recht damit auch.
     permissions:
