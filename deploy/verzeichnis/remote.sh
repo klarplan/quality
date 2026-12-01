@@ -14,7 +14,9 @@
 #   stage <id>         SHARED_PATHS verlinken, COPY_PATHS kopieren, BUILD_ZIEL ausführen.
 #   verify <id>        RELEASE prüfen, VERIFY_CMD, anstehende Migrationen zeigen.
 #   umschalten <id>    Tausch mit Migration und Cache, danach alte Releases aufräumen.
-#   backup <id>        DB-Dump nach backups/<id>/db.sql.gz, auf Vollständigkeit geprüft.
+#   backup <id> [--nur-bei-migration]
+#                      DB-Dump nach backups/<id>/db.sql.gz, auf Vollständigkeit geprüft.
+#                      Mit --nur-bei-migration nur, wenn im Stage eine Migration ansteht.
 #   vorher             ID des vorigen Release (leer, wenn es keines gibt).
 #   rollback <id> [--with-db]   Tausch zurück auf releases/<id>, optional mit Dump.
 #   status             laufendes Release, Releases, Backups, Zustand, Platz.
@@ -204,6 +206,9 @@ cmd_preflight() {
     fs_basis="$(df -P "$BASIS" | awk 'NR==2{print $1}')"
     [ "$fs_live" = "$fs_basis" ] || die "LIVE und BASIS liegen auf verschiedenen Dateisystemen. mv wäre kein Tausch."
   fi
+  if [ "${BACKUP_NUR_BEI_MIGRATION:-}" = 1 ] && [ -z "${MIGRATIONS_CMD:-}" ]; then
+    die "deploy.conf: BACKUP_NUR_BEI_MIGRATION braucht MIGRATIONS_CMD. Sonst zieht der Deploy nie ein Backup."
+  fi
   if [ "${1:-}" = --zustand-freigeben ] && [ -f "$STATE/umschalten" ]; then
     warn "offener Zustand freigegeben (DEPLOY_ZUSTAND_FREIGEBEN): $(tr '\n' ' ' <"$STATE/umschalten")"
     zustand_pruefen lax
@@ -305,6 +310,16 @@ anstehende_migrationen() {
   echo "${n:-0}"
 }
 
+# migrationen_zaehlen <verzeichnis> — Zahl aus MIGRATIONS_CMD, streng geprüft.
+# Ein Fehler oder eine Ausgabe ohne Zahl bricht ab. Davon hängt ab, ob ein Backup entsteht.
+migrationen_zaehlen() {
+  local zahl
+  zahl="$(hook MIGRATIONS_CMD "$1" | tail -n 1 | tr -d '[:space:]')" ||
+    die "MIGRATIONS_CMD fehlgeschlagen. Die laufende Instanz ist unverändert."
+  [[ "$zahl" =~ ^[0-9]+$ ]] || die "MIGRATIONS_CMD gibt keine Zahl aus, sondern '$zahl'"
+  printf '%s\n' "$zahl"
+}
+
 cmd_verify() {
   local id="$1" st="$RELEASES/$1"
   [ -d "$st" ] || die "Stage $st fehlt"
@@ -348,10 +363,19 @@ cmd_umschalten() {
 }
 
 cmd_backup() {
-  local id="$1" dir="$BACKUPS/$1" quelle="$BASIS"
+  local id="$1" dir="$BACKUPS/$1" quelle="$BASIS" zahl
   if [ -z "${DB_DUMP_CMD:-}" ]; then
     log "keine DB konfiguriert (DB_DUMP_CMD leer), kein Backup"
     return 0
+  fi
+  if [ "${2:-}" = --nur-bei-migration ]; then
+    DEPLOY_RELEASE="$id"
+    zahl="$(migrationen_zaehlen "$RELEASES/$id")"
+    if [ "$zahl" = 0 ]; then
+      log "keine anstehende Migration, kein Backup (BACKUP_NUR_BEI_MIGRATION)"
+      return 0
+    fi
+    log "anstehende Migrationen: $zahl, Backup vor dem Umschalten"
   fi
   [ -e "$LIVE" ] && quelle="$LIVE"
   DEPLOY_RELEASE="$id"
