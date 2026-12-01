@@ -306,7 +306,7 @@ anstehende_migrationen() {
     return 0
   }
   local n
-  n="$(cd "$1" && bash -euo pipefail -c "$MIGRATIONS_CMD" | tail -n 1 | tr -dc '0-9')"
+  n="$(cd "$1" && hook_bash "$MIGRATIONS_CMD" | tail -n 1 | tr -dc '0-9')"
   echo "${n:-0}"
 }
 
@@ -389,9 +389,11 @@ cmd_backup() {
       die "DB-Dump fehlgeschlagen"
     fi
     local ende="${DB_DUMP_ENDE:-Dump completed}"
-    if ! gzip -dc "$dir/db.sql.gz" | tail -n 1 | grep -qF -- "$ende"; then
+    if ! dump_ende_pruefen "$dir/db.sql.gz" "$ende"; then
+      local zeile
+      zeile="$(dump_inhaltsende "$dir/db.sql.gz" | cut -c 1-120)"
       rm -rf "${dir:?}"
-      die "DB-Dump unvollständig: letzte Zeile ohne '$ende'"
+      die "DB-Dump unvollständig: letzte Inhaltszeile ohne '$ende': '$zeile'"
     fi
     laufend >"$dir/live"
   )

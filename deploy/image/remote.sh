@@ -23,6 +23,7 @@
 #   backup <id>        DB-Dump nach backups/<id>/db.sql.gz, auf Vollständigkeit geprüft.
 #   rollback [<id>] [--with-db] [--auto]   Digest aus releases/<id> starten, optional mit Dump.
 #   status             laufendes Release, Container, Releases, Backups, Zustand, Platz.
+#   images_aufraeumen  Images von IMAGE löschen, die kein Container und kein Release-Eintrag braucht.
 set -euo pipefail
 
 # Gemeinsame Ziel-Seite. Im Lauf-Verzeichnis liegt ziel.sh neben remote.sh,
@@ -72,11 +73,16 @@ umgebung_setzen() {
   HEALTH_TIMEOUT="${HEALTH_TIMEOUT:-120}"
   HEALTH_INTERVALL="${HEALTH_INTERVALL:-4}"
   PULL_PAUSE="${PULL_PAUSE:-10}"
+  IMAGES_AUFRAEUMEN="${IMAGES_AUFRAEUMEN:-1}"
   DOCKER_WARTEN_MAX="${DOCKER_WARTEN_MAX:-600}"
   DOCKER_WARTEN_INTERVALL="${DOCKER_WARTEN_INTERVALL:-5}"
   [ "$DOCKER_WARTEN_MAX" -ge 0 ] 2>/dev/null || die "deploy.conf: DOCKER_WARTEN_MAX muss eine Zahl ab 0 sein"
   [ "$DOCKER_WARTEN_INTERVALL" -ge 1 ] 2>/dev/null || die "deploy.conf: DOCKER_WARTEN_INTERVALL muss mindestens 1 sein"
   [ "$KEEP_RELEASES" -ge 2 ] 2>/dev/null || die "deploy.conf: KEEP_RELEASES muss mindestens 2 sein"
+  case "$IMAGES_AUFRAEUMEN" in
+    0 | 1) ;;
+    *) die "deploy.conf: IMAGES_AUFRAEUMEN muss 0 oder 1 sein, nicht '$IMAGES_AUFRAEUMEN'" ;;
+  esac
   STATE="$STACK/.deploy"
   IMG_STATE="$STATE/$NAME"
   RELEASES="$IMG_STATE/releases"
@@ -104,6 +110,17 @@ speicher_mb() {
 # compose <args…> — docker compose im Stack-Ordner.
 compose() {
   (cd "$STACK" && docker compose "$@")
+}
+
+# dienste_starten <dienst…> — startet die Dienste dieses Image mit dem neuen Digest.
+# Erster Aufruf, --no-recreate: startet gestoppte oder fehlende Abhängigkeiten aus
+# depends_on und wartet auf ihren Healthcheck. Einen bestehenden Container, etwa die DB,
+# erstellt er nie neu, auch wenn seine Konfiguration abweicht.
+# Zweiter Aufruf, --no-deps: erstellt nur die Dienste dieses Image neu.
+# Ohne beides erstellte ein Deploy die DB des ganzen Stack neu (connector-stack, 13.10.2026).
+dienste_starten() {
+  compose up -d --no-recreate "$@"
+  compose up -d --no-deps "$@"
 }
 
 # pull_mit_retry <ref> — drei Versuche. Ein einzelner Aussetzer der Registry
@@ -537,7 +554,7 @@ umschalten_kern() {
   hook QUIESCE_CMD "$STACK"
   env_setzen "$digest"
   # shellcheck disable=SC2086 # dienste ist eine Liste von Namen.
-  compose up -d $dienste
+  dienste_starten $dienste
   log "Umschalten: $dienste laufen jetzt mit $digest, vorher ${alt:-nichts}"
   hook MIGRATE_CMD "$STACK" || die "MIGRATE_CMD fehlgeschlagen. Rollback: bin/deploy rollback $UMGEBUNG ${alt:-} --with-db"
   # shellcheck disable=SC2086
@@ -599,9 +616,11 @@ cmd_backup() {
       die "DB-Dump fehlgeschlagen"
     fi
     local ende="${DB_DUMP_ENDE:-Dump completed}"
-    if ! gzip -dc "$dir/db.sql.gz" | tail -n 1 | grep -qF -- "$ende"; then
+    if ! dump_ende_pruefen "$dir/db.sql.gz" "$ende"; then
+      local zeile
+      zeile="$(dump_inhaltsende "$dir/db.sql.gz" | cut -c 1-120)"
       rm -rf "${dir:?}"
-      die "DB-Dump unvollständig: letzte Zeile ohne '$ende'"
+      die "DB-Dump unvollständig: letzte Inhaltszeile ohne '$ende': '$zeile'"
     fi
     printf '%s\n' "$live" >"$dir/live"
   )
@@ -614,6 +633,53 @@ cmd_backup() {
     log "entferne Backup $d"
     rm -rf "${BACKUPS:?}/$d"
   done < <(all_but_newest "$KEEP_BACKUPS" "${alle[@]}")
+}
+
+# images_aufraeumen — löscht Images von IMAGE, die weder ein Container nutzt noch ein
+# Release-Eintrag nennt. Die Box zieht per Digest. Ein altes Image heisst danach
+# <IMAGE>@sha256:… ohne Tag, und docker image prune lässt es liegen (adboard, 30.11.2026).
+# Behalten werden alle Digests in releases/, also KEEP_RELEASES. Ein Rollback findet sein Image so lokal.
+# docker rmi läuft ohne -f und nur mit den Namen von IMAGE. Trägt ein Image auch einen
+# fremden Namen, bleibt es liegen.
+cmd_images_aufraeumen() {
+  local container behalten d digest id namen geloescht=0 fehler=0
+  # Ohne Liste der Container wäre jedes Image «ungenutzt». Dann lieber nichts löschen.
+  container="$(docker ps -aq)" || {
+    warn "docker ps gescheitert, kein Image gelöscht"
+    return 1
+  }
+  [ -n "$container" ] || {
+    warn "kein Container gefunden, kein Image gelöscht"
+    return 1
+  }
+  # shellcheck disable=SC2086 # IDs ohne Leerzeichen.
+  behalten="$(docker inspect -f '{{.Image}}' $container)" || {
+    warn "docker inspect gescheitert, kein Image gelöscht"
+    return 1
+  }
+  for d in "$RELEASES"/*; do
+    [ -f "$d" ] || continue
+    digest="$(sed -n 's/^digest=//p' "$d" | head -n 1)"
+    [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || continue
+    if id="$(docker image inspect -f '{{.Id}}' "$IMAGE@$digest" 2>/dev/null)"; then
+      behalten="$behalten"$'\n'"$id"
+    fi
+  done
+  for id in $(docker images --no-trunc --format '{{.Repository}} {{.ID}}' | awk -v img="$IMAGE" '$1 == img { print $2 }' | sort -u); do
+    grep -qxF -- "$id" <<<"$behalten" && continue
+    namen="$(docker image inspect -f '{{range .RepoTags}}{{println .}}{{end}}{{range .RepoDigests}}{{println .}}{{end}}' "$id" |
+      awk -v img="$IMAGE" 'NF { n = $0; sub(/[:@][^\/]*$/, "", n); if (n == img) print }' | sort -u)" || continue
+    [ -n "$namen" ] || continue
+    # shellcheck disable=SC2086 # Namen ohne Leerzeichen.
+    if docker rmi $namen >/dev/null; then
+      geloescht=$((geloescht + 1))
+    else
+      warn "Image $id nicht gelöscht"
+      fehler=1
+    fi
+  done
+  log "$geloescht alte Images von $IMAGE gelöscht"
+  return "$fehler"
 }
 
 cmd_vorher() {
@@ -649,7 +715,7 @@ rollback_kern() {
   # shellcheck disable=SC2086 # dienste ist eine Liste von Namen.
   compose pull $dienste || die "docker compose pull mit $digest fehlgeschlagen. Liegt das Image noch in GHCR?"
   # shellcheck disable=SC2086
-  compose up -d $dienste
+  dienste_starten $dienste
   log "Rollback: $dienste laufen jetzt mit $digest ($id)"
   if [ "$with_db" = 1 ]; then
     gzip -dc "$dump" | hook DB_RESTORE_CMD "$STACK" || die "DB-Restore aus $dump fehlgeschlagen"
@@ -754,7 +820,7 @@ umgebung_setzen "$UMGEBUNG"
 befehl="${1:-}"
 shift || true
 case "$befehl" in
-  preflight | sperren | freigeben | werkzeug_weg | artefakt | dienste | digest_laufend | stage | pruefung | verwerfen | umschalten | vorher | migrationen | backup | rollback | status)
+  preflight | sperren | freigeben | werkzeug_weg | artefakt | dienste | digest_laufend | stage | pruefung | verwerfen | umschalten | vorher | migrationen | backup | rollback | status | images_aufraeumen)
     "cmd_$befehl" "$@"
     ;;
   *) die "unbekannter Befehl auf der Box: '$befehl'" ;;

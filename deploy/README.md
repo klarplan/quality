@@ -32,7 +32,7 @@ Exit-Code 0 heisst Erfolg, 1 heisst Fehler, 2 heisst falscher Aufruf.
 1. **Preflight:** Der Arbeitsbaum ist sauber. `HEAD` ist `origin/main` oder ein Tag auf origin. Auf dem Ziel prüft der Preflight Werkzeuge, Platz und offenen Zustand.
 2. **Gate:** `quality deploy-check HEAD --wait 900`. Ohne `gh` fragt deploy-check die GitHub-API mit `curl` und `GH_TOKEN` unter `GITHUB_API_URL` (Standard `https://api.github.com`).
 3. **Build:** `git archive` des geprüften Commits in ein Temp-Verzeichnis, dann `BUILD_LOKAL`. Der Arbeitsbaum geht nie mit. Dazu kommt das `RELEASE`-Manifest. Mit `QUELLE` exportiert der Build nur diesen Unterordner. Er ist dann die Wurzel des Release.
-4. **Backup:** `DB_DUMP_CMD` schreibt nach `backups/<id>/db.sql.gz`. Fehlt `DB_DUMP_ENDE` in der letzten Zeile, bricht der Deploy ab.
+4. **Backup:** `DB_DUMP_CMD` schreibt nach `backups/<id>/db.sql.gz`. Fehlt `DB_DUMP_ENDE` in der letzten Inhaltszeile, bricht der Deploy ab.
 5. **Stage:** rsync mit `--link-dest` auf die laufende Instanz nach `releases/<id>/`. Danach `SHARED_PATHS`, `COPY_PATHS` und `BUILD_ZIEL`.
 6. **Prüfung:** `RELEASE` passt zur ID, `VERIFY_CMD` ist grün, `MIGRATIONS_CMD` zeigt anstehende Migrationen.
 7. **Umschalten:** `QUIESCE_CMD`, Wartungsmodus nur bei anstehender Migration, Tausch, `MIGRATE_CMD`, `CACHE_CMD`, Wartung aus, `RESUME_CMD`. Danach räumt der Lauf alte Releases nach `KEEP_RELEASES` auf.
@@ -108,6 +108,7 @@ Pflicht sind `<UMGEBUNG>_ZIEL`, `<UMGEBUNG>_BASIS` und `<UMGEBUNG>_URL` für die
 | `STAGING_URL`, `PRODUCTION_URL`             | –                | Öffentliche Adresse ohne `/` am Ende. Der Smoke-Test hängt die Pfade an.                                                                                                                                                                                    |
 | `STAGING_LIVE`, `PRODUCTION_LIVE`           | –                | Nur bei `UMSCHALTEN=mv`: absoluter Pfad der laufenden Instanz, z. B. der Ordner unter dem Webroot.                                                                                                                                                          |
 | `QUELLE`                                    | leer             | Unterordner als Wurzel des Release, z. B. `app`. Leer heisst: das ganze Repo. Fehlt der Ordner im Commit, bricht der Preflight ab. `BUILD_LOKAL` und alle Pfade relativ zum Release gelten ab diesem Ordner.                                                |
+| `QUALITY_LOCK_DIR`                          | `.`              | Ordner relativ zum Repo mit Lockfile und `vendor/` oder `node_modules/`. Nur `bin/deploy` liest den Schlüssel.                                                                                                                                              |
 | `KEEP_RELEASES`                             | `5`              | Zahl der Releases auf dem Ziel, das laufende mitgezählt. Mindestens 2.                                                                                                                                                                                      |
 | `KEEP_BACKUPS`                              | `5`              | Zahl der DB-Backups auf dem Ziel.                                                                                                                                                                                                                           |
 | `BUILD_LOKAL`                               | leer             | Befehl auf dem Runner im Export von `git archive`.                                                                                                                                                                                                          |
@@ -116,7 +117,7 @@ Pflicht sind `<UMGEBUNG>_ZIEL`, `<UMGEBUNG>_BASIS` und `<UMGEBUNG>_URL` für die
 | `COPY_PATHS`                                | leer             | Pfade, die der Deploy aus der laufenden Instanz ins Release kopiert. Für Dateien, die auf dem Server gepflegt werden, wie `config/local.php` bei Mautic.                                                                                                    |
 | `RSYNC_EXCLUDES`                            | leer             | Muster für `rsync --exclude`, getrennt durch Leerzeichen.                                                                                                                                                                                                   |
 | `DB_DUMP_CMD`                               | leer             | Schreibt den Dump nach stdout. Leer heisst: keine DB, kein Backup, kein `--with-db`.                                                                                                                                                                        |
-| `DB_DUMP_ENDE`                              | `Dump completed` | Text, den die letzte Zeile des Dumps enthalten muss. `mysqldump` schreibt `-- Dump completed on …`.                                                                                                                                                         |
+| `DB_DUMP_ENDE`                              | `Dump completed` | Text, den die letzte Inhaltszeile des Dumps enthalten muss. Leerzeilen, `--` und `\unrestrict …` am Ende zählen nicht. `mysqldump` schreibt `-- Dump completed on …`.                                                                                       |
 | `DB_RESTORE_CMD`                            | leer             | Liest den Dump von stdin. Nötig für `rollback --with-db`.                                                                                                                                                                                                   |
 | `VERIFY_CMD`                                | leer             | Prüft den Stage, z. B. ob die App bootet. Rot bricht ab, die laufende Instanz bleibt.                                                                                                                                                                       |
 | `MIGRATIONS_CMD`                            | leer             | Gibt in der letzten Zeile die Zahl anstehender Migrationen aus. Grösser 0 schaltet den Wartungsmodus ein.                                                                                                                                                   |
@@ -128,7 +129,8 @@ Pflicht sind `<UMGEBUNG>_ZIEL`, `<UMGEBUNG>_BASIS` und `<UMGEBUNG>_URL` für die
 | `SMOKE_CHECKS`                              | leer             | `"METHODE PFAD CODE"`, getrennt durch `\|`, z. B. `"GET / 200\|GET /login 200"`. Leer heisst: kein Smoke-Test, nur eine Warnung.                                                                                                                            |
 
 Mit `QUELLE` bleibt `deploy.conf` in der Repo-Wurzel. `export-ignore` wirkt dann nur aus einer `.gitattributes` im Unterordner, nicht aus der in der Repo-Wurzel.
-Alle Befehle (`*_CMD`, `BUILD_ZIEL`) laufen mit `bash -euo pipefail`.
+Alle Befehle (`*_CMD`, `BUILD_ZIEL`) laufen mit `bash -euo pipefail`. Die bash liest keine Startdateien: weder `~/.bashrc` noch `/etc/bash.bashrc` noch `BASH_ENV`.
+Braucht ein Befehl etwas daraus, setzt er es selbst.
 Auf dem Ziel sehen sie die Variablen `DEPLOY_BASIS`, `DEPLOY_UMGEBUNG` und `DEPLOY_RELEASE`.
 `*_CMD` ausser `VERIFY_CMD` und `MIGRATIONS_CMD` laufen in der laufenden Instanz. `DB_DUMP_CMD` läuft dort auch, beim ersten Deploy in `<BASIS>`.
 
@@ -149,6 +151,8 @@ Auf dem Ziel sehen sie die Variablen `DEPLOY_BASIS`, `DEPLOY_UMGEBUNG` und `DEPL
 
 `deploy/vorlagen/deploy.yml` gehört unverändert nach `.github/workflows/deploy.yml`.
 Der Job-Start-Hook des Runners lässt nur diesen Dateinamen zu, nur `workflow_dispatch` und nur `refs/heads/main`.
+`rollback` läuft auf einem eigenen Runner mit Label `deploy-rollback`. Er wartet so nicht hinter Deploys anderer Repos.
+Dieser Runner weist jede andere Aktion ab. Alle anderen Aktionen laufen auf dem Runner mit Label `deploy`.
 
 Die Eingaben sind `umgebung`, `aktion`, `release`, `mit_db` und `bestaetigung`.
 `deploy` und `rollback` auf production brauchen `bestaetigung` = `production`.
@@ -158,6 +162,7 @@ Die Board-Regel bleibt: René gibt jeden Prod-Deploy frei.
 Auf dem Runner fehlen `vendor/` und `node_modules/`. `bin/deploy` liest darum die SHA von `standout/quality` aus dem Lockfile.
 `jq` liest `composer.lock` und `package-lock.json`, `sed` liest `pnpm-lock.yaml`. Es gilt das erste Lockfile mit einer SHA, in dieser Reihenfolge.
 Danach lädt es `https://github.com/klarplan/quality/archive/<sha>.tar.gz`. Ein Branch-Name im Lockfile gilt nicht.
+Liegen Lockfile und `vendor/` oder `node_modules/` in einem Unterordner, nennt `QUALITY_LOCK_DIR` den Ordner, z. B. `QUALITY_LOCK_DIR=ads-cockpit/backend`.
 
 Ein Repo mit mehreren Images hält eine Konfiguration je Image. Die Umgebungsvariable `DEPLOY_CONF` wählt sie, z. B. `DEPLOY_CONF: deploy/${{ inputs.server }}.conf` im Schritt `bin/deploy`.
 Das Beispiel mit der Eingabe `server` und die Pflicht-Checks einer Build-Matrix beschreibt «Ein Repo mit mehreren Images» in `deploy/image/README.md`.

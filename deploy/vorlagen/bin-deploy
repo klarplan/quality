@@ -20,6 +20,10 @@
 # lädt das Skript den Stand, den composer.lock, package-lock.json oder
 # pnpm-lock.yaml festhält, von GitHub. Die SHA im Lockfile bestimmt den Stand.
 # Ein Branch-Name gilt nicht.
+#
+# Liegen Lockfile und vendor/ oder node_modules/ in einem Unterordner, nennt
+# QUALITY_LOCK_DIR in der Konfiguration den Ordner relativ zum Repo, z. B.
+# QUALITY_LOCK_DIR=ads-cockpit/backend. Ohne den Schlüssel gilt der Repo-Ordner.
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -34,20 +38,20 @@ die() {
 # quality_sha — die SHA von standout/quality aus dem Lockfile, sonst leer.
 quality_sha() {
   command -v jq >/dev/null || die "jq fehlt. Es liest die quality-Version aus dem Lockfile."
-  local sha=""
-  if [ -f composer.lock ]; then
+  local sha="" d="$LOCK_DIR"
+  if [ -f "$d/composer.lock" ]; then
     sha="$(jq -r '[(.packages // [])[], (."packages-dev" // [])[]]
       | map(select(.name == "standout/quality"))
-      | (.[0].source.reference // .[0].dist.reference // "")' composer.lock)"
+      | (.[0].source.reference // .[0].dist.reference // "")' "$d/composer.lock")"
   fi
-  if [ -z "$sha" ] && [ -f package-lock.json ]; then
+  if [ -z "$sha" ] && [ -f "$d/package-lock.json" ]; then
     sha="$(jq -r '(.packages["node_modules/@standout/quality"].resolved // "")
-      | ((capture("#(?<s>[^#]+)$") | .s) // "")' package-lock.json)"
+      | ((capture("#(?<s>[^#]+)$") | .s) // "")' "$d/package-lock.json")"
   fi
   # pnpm-lock.yaml ist YAML. sed liest den Schlüssel der Paketzeile:
   # «  '@standout/quality@https://codeload.github.com/klarplan/quality/tar.gz/<sha>':»
-  if [ -z "$sha" ] && [ -f pnpm-lock.yaml ]; then
-    sha="$(sed -n "s#^  '@standout/quality@https://codeload\.github\.com/klarplan/quality/tar\.gz/\([0-9a-f]\{40\}\)':.*#\1#p" pnpm-lock.yaml | head -n 1)"
+  if [ -z "$sha" ] && [ -f "$d/pnpm-lock.yaml" ]; then
+    sha="$(sed -n "s#^  '@standout/quality@https://codeload\.github\.com/klarplan/quality/tar\.gz/\([0-9a-f]\{40\}\)':.*#\1#p" "$d/pnpm-lock.yaml" | head -n 1)"
   fi
   printf '%s' "$sha"
 }
@@ -75,14 +79,21 @@ conf_datei() {
   printf '%s' "$pfad"
 }
 
-# profil — PROFIL aus der Konfiguration, sonst verzeichnis. Exit 2 bei einem unbekannten Wert.
-profil() {
-  local p="" conf
+# conf_wert <schlüssel> — Wert aus der Konfiguration, sonst leer. Anführungszeichen
+# fallen weg. Steht der Schlüssel mehrfach da, gilt die letzte Zeile.
+conf_wert() {
+  local conf
   # In $(…) gilt set -e nicht. Darum den Exit-Code von conf_datei selbst weitergeben.
   conf="$(conf_datei)" || exit $?
-  if [ -f "$conf" ]; then
-    p="$(sed -n "s/^PROFIL=['\"]\{0,1\}\([^'\"]*\).*/\1/p" "$conf" | tail -n 1)"
-  fi
+  [ -f "$conf" ] || return 0
+  sed -n "s/^$1=['\"]\{0,1\}\([^'\"]*\).*/\1/p" "$conf" | tail -n 1
+}
+
+# profil — PROFIL aus der Konfiguration, sonst verzeichnis. Exit 2 bei einem unbekannten Wert.
+profil() {
+  local p conf
+  conf="$(conf_datei)" || exit $?
+  p="$(conf_wert PROFIL)" || exit $?
   case "${p:-verzeichnis}" in
     image | verzeichnis) printf '%s' "${p:-verzeichnis}" ;;
     *)
@@ -91,11 +102,29 @@ profil() {
   esac
 }
 
+# lock_ordner — QUALITY_LOCK_DIR aus der Konfiguration, sonst «.». Der Ordner muss
+# im Repo liegen und es geben. Sonst Exit 2.
+lock_ordner() {
+  local d
+  d="$(conf_wert QUALITY_LOCK_DIR)" || exit $?
+  while [ "${d#./}" != "$d" ]; do d="${d#./}"; done
+  d="${d%/}"
+  if [ -z "$d" ]; then
+    printf '.'
+    return 0
+  fi
+  case "/$d/" in
+    //?* | */../*) fehler2 "QUALITY_LOCK_DIR muss ein Ordner relativ zum Repo sein, ohne .. : $d" ;;
+  esac
+  [ -d "$d" ] || fehler2 "QUALITY_LOCK_DIR $d fehlt in $REPO"
+  printf '%s' "$d"
+}
+
 # bibliothek <profil> — Pfad zum quality-Paket mit deploy/<profil>/deploy.sh.
 # Ein Paket ohne dieses Profil ist zu alt. Dann hilft nur ein neueres quality.
 bibliothek() {
   local profil="$1" d
-  for d in "${QUALITY_DIR:-}" "$REPO/vendor/standout/quality" "$REPO/node_modules/@standout/quality"; do
+  for d in "${QUALITY_DIR:-}" "$REPO/$LOCK_DIR/vendor/standout/quality" "$REPO/$LOCK_DIR/node_modules/@standout/quality"; do
     if [ -n "$d" ] && [ -d "$d/deploy" ]; then
       [ -f "$d/deploy/$profil/deploy.sh" ] ||
         die "quality in $d kennt das Profil $profil nicht. Hebe quality an."
@@ -105,7 +134,8 @@ bibliothek() {
   done
   local sha cache tmp
   sha="$(quality_sha)"
-  [ -n "$sha" ] || die "keine quality-Version in composer.lock, package-lock.json oder pnpm-lock.yaml"
+  [ -n "$sha" ] ||
+    die "keine quality-Version in composer.lock, package-lock.json oder pnpm-lock.yaml im Ordner $LOCK_DIR. Liegen sie in einem Unterordner, nenne ihn in der Konfiguration mit QUALITY_LOCK_DIR."
   [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || die "quality-Version '$sha' ist keine SHA mit 40 Zeichen"
   cache="${XDG_CACHE_HOME:-$HOME/.cache}/standout-quality/$sha"
   if [ ! -d "$cache/deploy" ]; then
@@ -125,5 +155,6 @@ bibliothek() {
 }
 
 PROFIL="$(profil)"
+LOCK_DIR="$(lock_ordner)"
 QUALITY_DIR="$(bibliothek "$PROFIL")"
 exec bash "$QUALITY_DIR/deploy/$PROFIL/deploy.sh" "$@"

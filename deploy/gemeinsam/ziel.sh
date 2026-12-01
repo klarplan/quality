@@ -22,6 +22,14 @@ die() {
 }
 
 # ---------- Hilfen ----------
+# hook_bash <befehl> — führt einen Befehl aus der Konfiguration in einer frischen bash aus.
+# --norc --noprofile: Unter sshd liest bash -c sonst ~/.bashrc und /etc/bash.bashrc.
+# Mit -u bricht dort Ubuntus Zeile `[ -z "$PS1" ] && return` (lightsail-box, 30.11.2026).
+# env -u BASH_ENV: bash liest BASH_ENV auch mit --norc.
+hook_bash() {
+  env -u BASH_ENV bash --norc --noprofile -euo pipefail -c "$1"
+}
+
 # hook <name> <verzeichnis> — führt den Befehl aus dem Schlüssel <name> im Verzeichnis aus.
 # Leer = nichts zu tun.
 # Der Befehl sieht DEPLOY_BASIS, DEPLOY_UMGEBUNG, DEPLOY_RELEASE und DEPLOY_REF.
@@ -31,7 +39,7 @@ hook() {
   # stderr: stdout gehört dem Befehl, beim Dump ist es der Inhalt des Backups.
   log "$name: $cmd" >&2
   (cd "$dir" && DEPLOY_BASIS="$BASIS" DEPLOY_UMGEBUNG="$UMGEBUNG" DEPLOY_RELEASE="${DEPLOY_RELEASE:-}" DEPLOY_REF="${DEPLOY_REF:-}" \
-    bash -euo pipefail -c "$cmd")
+    hook_bash "$cmd")
 }
 
 # id_gueltig <id> — Exit 0, wenn <id> die Form hat, die der Deploy selbst vergibt.
@@ -43,6 +51,26 @@ id_gueltig() {
 release_id_pruefen() {
   id_gueltig "$1" ||
     die "Release-ID '$1' hat nicht die Form JJJJMMTT-hhmmss-<sha7>"
+}
+
+# dump_inhaltsende <datei.gz> — letzte Inhaltszeile des Dumps nach stdout.
+# Übersprungen am Ende: Leerzeilen, die Zeile «--» und «\unrestrict <schlüssel>».
+# pg_dump ab 16.10 schreibt nach der Marke «--», eine Leerzeile, \unrestrict und
+# eine Leerzeile (Befund adboard 30.11.2026, pg_dump 16.14).
+dump_inhaltsende() {
+  gzip -dc "$1" | awk '
+    /^[[:space:]]*$/ || $0 == "--" || /^\\unrestrict / { next }
+    { z = $0 }
+    END { print z }
+  '
+}
+
+# dump_ende_pruefen <datei.gz> <ende> — Exit 0, wenn die letzte Inhaltszeile <ende> enthält.
+# <ende> ist fester Text, kein Muster.
+dump_ende_pruefen() {
+  local z
+  z="$(dump_inhaltsende "$1")" || return 1
+  [[ "$z" == *"$2"* ]]
 }
 
 # all_but_newest <keep> <name…> — alle ausser den <keep> neuesten (Namen beginnen
