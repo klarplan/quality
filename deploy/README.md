@@ -39,6 +39,20 @@ Exit-Code 0 heisst Erfolg, 1 heisst Fehler, 2 heisst falscher Aufruf.
 8. **Smoke-Test:** `SMOKE_CHECKS` gegen die URL der Umgebung. Bei Rot schaltet der Lauf auf das vorige Release zurück und endet mit Exit 1. Die Migration bleibt. Die Meldung sagt das, wenn `MIGRATE_CMD` gesetzt ist. Danach zeigt «voriges Release» wieder auf den Stand vor dem roten Deploy.
 9. **Protokoll:** Das `RELEASE`-Manifest liegt im Release. Jeder Prod-Deploy setzt den Git-Tag `deploy/production/<id>` und pusht ihn.
 
+### Backup nur vor einer Migration
+
+Mit `BACKUP_NUR_BEI_MIGRATION=1` zieht der Deploy das Backup erst nach der Prüfung (Stufe 6) und vor dem Umschalten.
+Meldet `MIGRATIONS_CMD` im Stage 0, entfällt das Backup. Das Log sagt «keine anstehende Migration, kein Backup».
+Ein Backup braucht so viel Zeit wie der Dump. Bei mautic_birlingo sind das rund 400 s je Deploy (Messung 01.12.2026).
+
+- `MIGRATIONS_CMD` ist Pflicht. Fehlt er, bricht der Preflight ab.
+- Scheitert `MIGRATIONS_CMD` oder gibt er keine Zahl aus, bricht der Deploy ab. Die laufende Instanz bleibt unverändert.
+- Bis zum Umschalten ändert der Deploy weder die laufende Instanz noch die DB. Das gilt nur, wenn `BUILD_ZIEL` und `VERIFY_CMD` die DB nicht schreiben.
+- Setz den Schlüssel nur, wenn `MIGRATIONS_CMD` die echte Zahl meldet. Meldet er immer 0, zieht der Deploy nie mehr einen Dump. Darum ist das Verhalten ein Schlüssel und kein Standard.
+- `rollback --with-db` findet für ein Release ohne Backup keinen Dump. Die DB passt dann ohne Restore. Einen älteren Stand liefert nur das Backup ausserhalb des Deploys.
+
+Die Liste je Repo steht in `docs/backup-nur-bei-migration-repos.md`.
+
 Die Release-ID hat die Form `<JJJJMMTT-hhmmss>-<sha7>`, die Zeit in UTC.
 Läuft beim ersten Deploy (`mv`) schon eine Instanz ohne `RELEASE`-Manifest, heisst sie danach `<JJJJMMTT-hhmmss>-vorher`. Sie fällt wie jedes Release unter `KEEP_RELEASES`.
 Das `RELEASE`-Manifest hat die Zeilen `release`, `commit`, `umgebung`, `zeit`, `ausloeser` und `gate`.
@@ -106,6 +120,7 @@ Pflicht sind `<UMGEBUNG>_ZIEL`, `<UMGEBUNG>_BASIS` und `<UMGEBUNG>_URL` für die
 | `DB_RESTORE_CMD`                            | leer             | Liest den Dump von stdin. Nötig für `rollback --with-db`.                                                                                                                                                                                                   |
 | `VERIFY_CMD`                                | leer             | Prüft den Stage, z. B. ob die App bootet. Rot bricht ab, die laufende Instanz bleibt.                                                                                                                                                                       |
 | `MIGRATIONS_CMD`                            | leer             | Gibt in der letzten Zeile die Zahl anstehender Migrationen aus. Grösser 0 schaltet den Wartungsmodus ein.                                                                                                                                                   |
+| `BACKUP_NUR_BEI_MIGRATION`                  | leer             | `1`: Backup erst nach der Prüfung und nur bei anstehender Migration. Braucht `MIGRATIONS_CMD`. Siehe «Backup nur vor einer Migration».                                                                                                                      |
 | `MIGRATE_CMD`                               | leer             | Migration in der neuen Instanz nach dem Tausch. Rot lässt den Wartungsmodus an und endet mit Exit 1.                                                                                                                                                        |
 | `CACHE_CMD`                                 | leer             | Cache leeren und aufbauen nach der Migration.                                                                                                                                                                                                               |
 | `MAINTENANCE_ON_CMD`, `MAINTENANCE_OFF_CMD` | leer             | Wartungsmodus an und aus. Läuft nur bei anstehender Migration.                                                                                                                                                                                              |
@@ -168,6 +183,7 @@ bin/deploy rollback production <release-id> --with-db
 
 Der Code-Rollback ist der Normalfall. Eine Migration muss darum mit dem Code des Vorstands verträglich sein.
 `--with-db` warnt vorher und spielt den jüngsten Dump ein, der entstand, während `<release-id>` lief. Das ist der Stand direkt vor dem Deploy, der `<release-id>` abgelöst hat.
+Fehlt dieser Dump, nennt die Meldung den häufigsten Grund: Der Deploy danach hatte keine anstehende Migration und zog kein Backup.
 Ohne ID nimmt `rollback` das vorige Release. Nach einem Abbruch im Umschalten nimmt es das alte Release aus `.deploy/umschalten`.
 Die Release-ID muss die Form `JJJJMMTT-hhmmss-<sha7>` haben. Ein Release ohne passendes `RELEASE`-Manifest ist kein Ziel für den Rollback.
 `status` zeigt die Release-IDs.
