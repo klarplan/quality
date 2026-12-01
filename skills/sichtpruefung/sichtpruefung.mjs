@@ -345,6 +345,10 @@ const aufraeumer = new Set()
  * @returns {Promise<Befund>}
  */
 export async function pruefe(opt) {
+  // Eine fehlende Datei fällt sonst erst nach dem Chrome-Start auf.
+  if (opt.ziel.startsWith('file:') && !existsSync(fileURLToPath(opt.ziel))) {
+    throw new Error(`Datei fehlt: ${fileURLToPath(opt.ziel)}`)
+  }
   await mkdir(opt.aus, { recursive: true })
   const profil = await mkdtemp(path.join(os.tmpdir(), 'sichtpruefung-profil-'))
   /** @type {import('node:child_process').ChildProcess | null} */

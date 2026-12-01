@@ -238,12 +238,27 @@ test('pruefe: Selektor ohne Treffer meldet keine Elemente', async () => {
   assert.deepEqual(befund.varianten[0]?.elemente, [])
 })
 
-test('main: Datei fehlt ergibt Exit 2 ohne Wartezeit', async () => {
+// Befund vom 01.12.2026: Unter Last war der Test rot. Die fehlende Datei fiel
+// erst nach dem Chrome-Start auf, und der Start dauerte länger als die Grenze.
+// Darum prüft der Test jetzt, dass gar kein Chrome startet.
+test('main: Datei fehlt ergibt Exit 2 ohne Wartezeit und ohne Chrome-Start', async () => {
   const aus = await ordner('sichtpruefung-test-')
-  await erwarteSauberenAbbruch(
-    () => main([fixture('fehlt.html'), '--aus', aus], { quiet: true }),
-    8000,
-  )
+  const attrappe = await ordner('sichtpruefung-attrappe-')
+  const marker = path.join(attrappe, 'gestartet')
+  const chrome = path.join(attrappe, 'chrome')
+  await writeFile(chrome, `#!/bin/sh\ntouch "${marker}"\nexit 1\n`, { mode: 0o755 })
+  const alt = process.env['SICHTPRUEFUNG_CHROME']
+  process.env['SICHTPRUEFUNG_CHROME'] = chrome
+  try {
+    await erwarteSauberenAbbruch(
+      () => main([fixture('fehlt.html'), '--aus', aus], { quiet: true }),
+      2000,
+    )
+    assert.ok(!existsSync(marker), 'Chrome wurde trotz fehlender Datei gestartet')
+  } finally {
+    if (alt === undefined) delete process.env['SICHTPRUEFUNG_CHROME']
+    else process.env['SICHTPRUEFUNG_CHROME'] = alt
+  }
 })
 
 test('main: Server antwortet nie ergibt Exit 2 nach der Frist und räumt auf', async () => {
