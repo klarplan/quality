@@ -13,6 +13,10 @@ jobs:
   pruefen:
     name: quality (Node ${{ matrix.node }})
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # Der Tamper-Check sucht im Push-Lauf den letzten grünen Lauf auf main.
+      actions: read
     strategy:
       fail-fast: false
       matrix:
@@ -60,6 +64,9 @@ jobs:
           # Pull Request: gegen den Zielbranch. Push: gegen den Stand davor.
           # Beim ersten Push ist das der Null-SHA — der Check überspringt dann.
           BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event.before }}
+          # Bot-Signaturen (`contents: read`) und im Push-Lauf der letzte grüne
+          # Stand von main (`actions: read`).
+          GITHUB_TOKEN: ${{ github.token }}
         run: node bin/quality tamper --base "$BASE"
 
   # Der Branch-Schutz von main verlangt den Check `quality`. Die Matrix-Jobs

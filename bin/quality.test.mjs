@@ -118,7 +118,8 @@ function quality(dir, args) {
     const output = execFileSync(process.execPath, [QUALITY, ...args], {
       cwd: dir,
       encoding: 'utf8',
-      env: { ...process.env, NO_COLOR: '1' },
+      // Ein Push-Lauf der eigenen CI soll hier nicht die GitHub-API fragen.
+      env: { ...process.env, NO_COLOR: '1', GITHUB_EVENT_NAME: '' },
     })
     return { output, code: 0 }
   } catch (thrown) {
