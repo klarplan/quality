@@ -578,6 +578,8 @@ async function runStage(stageName, options) {
         worktree: !isCi(process.env),
         ignorePaths: config.tamperIgnore,
         quiet: options.quiet,
+        // Im Push-Lauf zählt der letzte grüne Stand, nicht der Stand davor.
+        push: process.env.GITHUB_EVENT_NAME === 'push',
       })
       code = Math.max(code, tamperCode)
     } catch (err) {

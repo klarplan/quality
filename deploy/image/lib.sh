@@ -114,7 +114,8 @@ auto_rollback() {
 
 # umschalten — Stufe 7 auf der Box. Code 255 kommt von ssh und heisst:
 # Verbindung weg. Jeder andere Code heisst: Das Umschalten ist rot zu Ende
-# (Health, Digest, compose). Dann folgt der Auto-Rollback. Bei 255 gilt: Das Umschalten läuft auf der Box vielleicht noch weiter.
+# (Health, Digest, compose). Dann folgt der Auto-Rollback. Code 3 heisst: Ein fremder
+# Docker-Lauf hielt das Umschalten vor dem Start an. Nichts ist geändert, kein Auto-Rollback. Bei 255 gilt: Das Umschalten läuft auf der Box vielleicht noch weiter.
 # Ein Rollback parallel dazu wäre ein zweiter Eingriff. Darum nur Abbruch.
 umschalten() {
   step "Umschalten auf $ID"
@@ -127,6 +128,7 @@ umschalten() {
       GESPERRT=0
       die "Verbindung zur Box im Umschalten verloren (Code $rc). Das Umschalten läuft dort vielleicht weiter. Die Sperre bleibt. Prüfe mit bin/deploy status $UMGEBUNG. Ist das Umschalten dort zu Ende (Log in .deploy/log/): rollback mit DEPLOY_SPERRE_BRECHEN=1 oder DEPLOY_ZUSTAND_FREIGEBEN=1."
       ;;
+    3) die "Umschalten nicht begonnen: Auf der Box läuft ein fremder Docker-Lauf (Code 3). Die laufenden Container sind unverändert. Starte den Deploy neu, wenn der Lauf fertig ist." ;;
     *) auto_rollback "Umschalten rot (Code $rc: Health, Digest oder compose)" ;;
   esac
 }

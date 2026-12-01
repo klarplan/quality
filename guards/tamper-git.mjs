@@ -495,6 +495,128 @@ function isBotAuthor(root, base, commitOf) {
 }
 
 /**
+ * Liefert die Commits, auf denen derselbe Workflow im Push-Lauf grün war.
+ * Wirft, wenn die Antwort fehlt.
+ *
+ * @typedef {() => string[]} GreenShasOf
+ */
+
+/**
+ * Wie weit der Check in der Vorgeschichte nach einem grünen Stand sucht.
+ * Mehr Commits zwischen zwei grünen Läufen sind ein Zustand, den ein Mensch
+ * ansehen soll.
+ */
+const GREEN_SEARCH_DEPTH = 200
+
+/**
+ * Fragt die GitHub-API nach den grünen Push-Läufen dieses Workflows auf
+ * diesem Branch. Gebaut wie `githubCommitOf`: eigener Node-Prozess, Token über
+ * die Umgebung. Braucht am Job `permissions: actions: read`.
+ *
+ * @type {GreenShasOf}
+ */
+function githubGreenShas() {
+  for (const name of [
+    'GITHUB_TOKEN',
+    'GITHUB_REPOSITORY',
+    'GITHUB_WORKFLOW_REF',
+    'GITHUB_REF_NAME',
+  ]) {
+    if (!process.env[name]) throw new Error(`${name} fehlt`)
+  }
+  // GITHUB_WORKFLOW_REF: owner/repo/.github/workflows/quality.yml@refs/heads/main
+  const workflowPath = /** @type {string} */ (process.env.GITHUB_WORKFLOW_REF)
+    .replace(/@.*$/, '')
+    .split('/')
+    .pop()
+  const script = `
+    const api = process.env.GITHUB_API_URL || 'https://api.github.com'
+    const query = new URLSearchParams({
+      branch: process.env.GITHUB_REF_NAME,
+      event: 'push',
+      status: 'success',
+      per_page: '100',
+    })
+    const url = api + '/repos/' + process.env.GITHUB_REPOSITORY + '/actions/workflows/' +
+      encodeURIComponent(process.argv[1]) + '/runs?' + query
+    const res = await fetch(url, {
+      headers: {
+        authorization: 'Bearer ' + process.env.GITHUB_TOKEN,
+        accept: 'application/vnd.github+json',
+        'x-github-api-version': '2022-11-28',
+      },
+      signal: AbortSignal.timeout(15000),
+    })
+    if (!res.ok) {
+      process.stderr.write('HTTP ' + res.status)
+      process.exit(1)
+    }
+    const body = await res.json()
+    process.stdout.write(JSON.stringify((body.workflow_runs ?? []).map((r) => r.head_sha)))
+  `
+  const result = spawnSync(
+    process.execPath,
+    ['--input-type=module', '-e', script, /** @type {string} */ (workflowPath)],
+    { encoding: 'utf8', timeout: 20000 },
+  )
+  if (result.error || result.status !== 0) {
+    const reason = result.stderr?.trim() || result.error?.message || `Status ${result.status}`
+    throw new Error(`GitHub-API nicht erreichbar (${reason})`)
+  }
+  return /** @type {string[]} */ (JSON.parse(result.stdout))
+}
+
+/**
+ * Der letzte grüne Stand auf dem First-Parent-Pfad ab `before`.
+ *
+ * Im Push-Lauf ist `before` der Stand vor dem Push. War der Lauf darauf rot,
+ * liegt die rote Änderung vor `before`. Ein Vergleich gegen `before` sähe sie
+ * nicht mehr, und ein leerer Folge-Commit machte `main` grün. Deshalb geht der
+ * Vergleich zurück bis zum letzten Commit mit grünem Lauf. Commits, die nie
+ * Spitze eines Pushs waren, haben keinen Lauf und werden übersprungen.
+ *
+ * @param {string} root
+ * @param {string} before
+ * @param {GreenShasOf} greenShasOf
+ * @returns {string}
+ */
+export function lastGreenBase(root, before, greenShasOf) {
+  /** @type {Set<string>} */
+  let green
+  try {
+    green = new Set(greenShasOf())
+  } catch (err) {
+    throw new Error(
+      `Kein Nachweis über grüne Läufe: ${messageOf(err)}.\n` +
+        `  Der Push-Lauf vergleicht gegen den letzten grünen Stand von main.\n` +
+        `  Gib dem Job "permissions: actions: read" und dem Schritt GITHUB_TOKEN.`,
+    )
+  }
+  const history = git(
+    ['rev-list', '--first-parent', `--max-count=${GREEN_SEARCH_DEPTH}`, before],
+    root,
+  )
+    .split('\n')
+    .filter(Boolean)
+  const found = history.find((sha) => green.has(sha))
+  if (!found) {
+    throw new Error(
+      `Kein grüner Stand in den letzten ${GREEN_SEARCH_DEPTH} Commits vor ${before.slice(0, 7)}.\n` +
+        `  Ohne grünen Stand ist der zu prüfende Bereich nicht bestimmbar.`,
+    )
+  }
+  return found
+}
+
+/**
+ * @param {unknown} err
+ * @returns {string}
+ */
+function messageOf(err) {
+  return err instanceof Error ? err.message : String(err)
+}
+
+/**
  * Der gemeinsame Stand von `base` und HEAD.
  * Fehlt er, ist der Bereich base...HEAD nicht bestimmbar. Meist fehlt in CI
  * die Vorgeschichte, weil der Checkout flach ist.
@@ -558,17 +680,25 @@ export function isCi(env) {
  * `commitOf` fragt, was GitHub über einen Commit weiss. Ohne Angabe fragt der
  * Check die GitHub-API. Tests geben eine feste Antwort vor.
  *
- * @param {{ root: string, base?: string | null, worktree?: boolean, ignorePaths?: string[], quiet?: boolean, commitOf?: CommitOf }} options
+ * `push` meldet einen Push-Lauf: `base` ist dann der Stand vor dem Push. Der
+ * Check vergleicht stattdessen gegen den letzten grünen Stand davor (siehe
+ * `lastGreenBase`). `greenShasOf` liefert die grünen Läufe, ohne Angabe aus
+ * der GitHub-API.
+ *
+ * @param {{ root: string, base?: string | null, worktree?: boolean, ignorePaths?: string[], quiet?: boolean, commitOf?: CommitOf, push?: boolean, greenShasOf?: GreenShasOf }} options
  * @returns {number}
  */
 export function runTamper({
   root,
-  base = null,
+  base: requestedBase = null,
   worktree = true,
   ignorePaths = [],
   quiet = false,
   commitOf = githubCommitOf,
+  push = false,
+  greenShasOf = githubGreenShas,
 }) {
+  let base = requestedBase
   // Beim ersten Push eines Branches gibt es keinen Stand davor. Sauber
   // überspringen, statt an git zu scheitern — und nicht auf den lokalen Modus
   // zurückfallen: der prüfte in CI den uncommitteten Stand und meldete grün,
@@ -582,6 +712,23 @@ export function runTamper({
     return 0
   }
   if (base) assertRevisionExists(base, root)
+  if (base && push) {
+    try {
+      const green = lastGreenBase(root, base, greenShasOf)
+      if (green !== git(['rev-parse', base], root).trim()) {
+        process.stdout.write(
+          c.yellow(
+            `Tamper-Check: der Lauf auf ${base.slice(0, 7)} war nicht grün. ` +
+              `Basis ist der letzte grüne Stand ${green.slice(0, 7)}.\n`,
+          ),
+        )
+      }
+      base = green
+    } catch (err) {
+      process.stdout.write(c.red(`Tamper-Check: ${messageOf(err)}\n`))
+      return 1
+    }
+  }
   // Ohne ersten Commit gibt es kein HEAD: dann ist der gesamte Stand neu.
   const committed = hasCommit(root)
   const { bot: botAuthor, unconfirmed } = isBotAuthor(root, base, commitOf)

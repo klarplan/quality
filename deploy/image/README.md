@@ -112,6 +112,8 @@ Pflicht sind `PROFIL`, `IMAGE`, `DIGEST_VAR` und `<UMGEBUNG>_ZIEL`, `<UMGEBUNG>_
 | `HEALTH_TIMEOUT`                    | `120`            | Sekunden, die der Health-Wait je Dienst auf `healthy` wartet.                                                                                              |
 | `HEALTH_INTERVALL`                  | `4`              | Sekunden zwischen zwei Abfragen im Health-Wait.                                                                                                            |
 | `PULL_PAUSE`                        | `10`             | Pause zwischen den drei Versuchen von `docker pull`: Versuch × `PULL_PAUSE` Sekunden.                                                                      |
+| `DOCKER_WARTEN_MAX`                 | `600`            | Sekunden, die die Box vor Pull, Start und Rollback auf fremde Docker-Läufe wartet. Danach Abbruch ohne Änderung. `0` schaltet das Warten ab.               |
+| `DOCKER_WARTEN_INTERVALL`           | `5`              | Sekunden zwischen zwei Abfragen beim Warten auf fremde Docker-Läufe.                                                                                       |
 | `DB_DUMP_CMD`                       | leer             | Schreibt den Dump nach stdout. Läuft im Stack-Ordner. Leer heisst: keine DB, kein Backup, kein `--with-db`.                                                |
 | `DB_DUMP_ENDE`                      | `Dump completed` | Text der letzten Inhaltszeile des Dumps. Postgres: `PostgreSQL database dump complete`. MySQL: `Dump completed`.                                           |
 | `DB_RESTORE_CMD`                    | leer             | Liest den Dump von stdin. Nötig für `rollback --with-db`.                                                                                                  |
@@ -161,13 +163,25 @@ Bricht ein Rollback selbst ab, bleibt sein Ziel im offenen Zustand. Ein neuer `r
 
 ## Abbruch
 
-| Abbruch in                                  | Zustand                                                                       | Was tun                                                                                     |
-| ------------------------------------------- | ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| Preflight, Gate, Artefakt, Stage, Backup    | Container unverändert; neues Image liegt evtl. auf der Box                    | Ursache beheben, neu deployen.                                                              |
-| Umschalten rot (Health, Digest, compose)    | Auto-Rollback auf den vorigen Digest, Exit 1                                  | Ursache beheben. Logs: `docker compose logs --tail 50 <dienst>`.                            |
-| Smoke-Test rot                              | Auto-Rollback auf den vorigen Digest, Exit 1                                  | Ursache beheben. Beim ersten Deploy gibt es nur den Stand `<ts>-vorher`.                    |
-| SSH-Verbindung im Umschalten weg (Code 255) | offen: Das Umschalten läuft auf der Box vielleicht weiter. Die Sperre bleibt. | `status` und Log in `.deploy/log/` prüfen. Danach `rollback` mit `DEPLOY_SPERRE_BRECHEN=1`. |
-| Sperre liegt                                | zweiter Lauf bricht ab                                                        | warten. Lief der erste Lauf sicher nicht mehr: `DEPLOY_SPERRE_BRECHEN=1`.                   |
+| Abbruch in                                   | Zustand                                                                       | Was tun                                                                                     |
+| -------------------------------------------- | ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| Preflight, Gate, Artefakt, Stage, Backup     | Container unverändert; neues Image liegt evtl. auf der Box                    | Ursache beheben, neu deployen.                                                              |
+| Umschalten rot (Health, Digest, compose)     | Auto-Rollback auf den vorigen Digest, Exit 1                                  | Ursache beheben. Logs: `docker compose logs --tail 50 <dienst>`.                            |
+| Smoke-Test rot                               | Auto-Rollback auf den vorigen Digest, Exit 1                                  | Ursache beheben. Beim ersten Deploy gibt es nur den Stand `<ts>-vorher`.                    |
+| SSH-Verbindung im Umschalten weg (Code 255)  | offen: Das Umschalten läuft auf der Box vielleicht weiter. Die Sperre bleibt. | `status` und Log in `.deploy/log/` prüfen. Danach `rollback` mit `DEPLOY_SPERRE_BRECHEN=1`. |
+| Sperre liegt                                 | zweiter Lauf bricht ab                                                        | warten. Lief der erste Lauf sicher nicht mehr: `DEPLOY_SPERRE_BRECHEN=1`.                   |
+| Fremder Docker-Lauf über `DOCKER_WARTEN_MAX` | Container unverändert, Release-Eintrag verworfen, kein Auto-Rollback          | Den fremden Lauf abwarten oder prüfen, neu deployen.                                        |
+
+### Fremde Docker-Läufe
+
+Auf einer Box laufen oft mehrere Stacks. Parallele `docker pull` lösen dort einen containerd-Race aus.
+Die Sperre `.deploy/lock` gilt nur je Stack. Der Deploy-Runner nimmt genau einen Job gleichzeitig.
+Knopf-Läufe aller Repos laufen darum nacheinander. Cron, Handläufe und Skripte anderer Stacks sieht er nicht.
+Vor `artefakt`, `stage`, `umschalten` und `rollback` sucht die Box darum mit `pgrep` fremde Docker-Läufe.
+Es zählen `docker pull`, `docker build` sowie `docker compose pull`, `build`, `up` und `create`.
+`docker compose exec` (z. B. `pg_dump`), `logs` und `ps` zählen nicht.
+Die Box wartet höchstens `DOCKER_WARTEN_MAX` Sekunden. Danach bricht sie ohne Änderung ab.
+Vor dem Umschalten endet die Box dann mit Code 3. Die Runner-Seite macht keinen Auto-Rollback.
 
 Ein offener Zustand blockiert den nächsten `deploy`. Eine Migration bleibt nach jedem Auto-Rollback in der DB. Die Meldung sagt das.
 Das Umschalten läuft auf der Box mit `trap '' HUP PIPE` und schreibt zuerst in eine Logdatei. Ein Ende der SSH-Verbindung bricht es nicht ab.
