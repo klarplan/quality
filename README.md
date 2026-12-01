@@ -46,14 +46,14 @@ an.
 JS/TS-Projekt:
 
 ```bash
-npm  install -D github:klarplan/quality#v0.2.46 prettier
-pnpm add     -D github:klarplan/quality#v0.2.46 prettier
+npm  install -D github:klarplan/quality#v0.2.47 prettier
+pnpm add     -D github:klarplan/quality#v0.2.47 prettier
 ```
 
 Python-Projekt — über npm, mit einer `package.json`, die nur dafür da ist:
 
 ```bash
-npm install -D github:klarplan/quality#v0.2.46
+npm install -D github:klarplan/quality#v0.2.47
 pip  install ruff mypy pytest pip-audit
 ```
 
