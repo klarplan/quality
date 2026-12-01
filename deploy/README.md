@@ -35,7 +35,7 @@ Exit-Code 0 heisst Erfolg, 1 heisst Fehler, 2 heisst falscher Aufruf.
 4. **Backup:** `DB_DUMP_CMD` schreibt nach `backups/<id>/db.sql.gz`. Scheitert der Dump oder fehlt `DB_DUMP_ENDE` in der letzten Inhaltszeile, bricht der Deploy ab. Die Prüfung liest die letzten Zeilen beim Schreiben mit und entpackt den Dump nicht ein zweites Mal. Mit `BACKUP_NUR_BEI_MIGRATION=1` läuft die Stufe erst nach der Prüfung, siehe «Backup nur vor einer Migration».
 5. **Stage:** rsync mit `--link-dest` auf die laufende Instanz nach `releases/<id>/`. Danach `SHARED_PATHS`, `COPY_PATHS` und `BUILD_ZIEL`.
 6. **Prüfung:** `RELEASE` passt zur ID, `VERIFY_CMD` ist grün, `MIGRATIONS_CMD` zeigt anstehende Migrationen. Ist `MIGRATIONS_CMD` rot oder fehlt die Zahl, bricht der Deploy ab.
-7. **Umschalten:** `MIGRATIONS_CMD` zählt nochmals, rot bricht vor `QUIESCE_CMD` ab. Dann `QUIESCE_CMD`, Wartungsmodus nur bei anstehender Migration, Tausch, `MIGRATE_CMD`, `CACHE_CMD`, Wartung aus, `RESUME_CMD`. Danach räumt der Lauf alte Releases nach `KEEP_RELEASES` auf.
+7. **Umschalten:** `MIGRATIONS_CMD` zählt nochmals, rot bricht vor `QUIESCE_CMD` ab. Dann `QUIESCE_CMD`, Wartungsmodus nur bei anstehender Migration, Tausch, `MIGRATE_CMD`, `CACHE_CMD`, Wartung aus, `RESUME_CMD`. Danach räumt der Lauf alte Releases nach `KEEP_RELEASES` auf. Scheitert das Löschen, gibt es nur eine Warnung, siehe «Alte Releases löschen».
 8. **Smoke-Test:** `SMOKE_CHECKS` gegen die URL der Umgebung. Bei Rot schaltet der Lauf auf das vorige Release zurück und endet mit Exit 1. Die Migration bleibt. Die Meldung sagt das, wenn `MIGRATE_CMD` gesetzt ist. Danach zeigt «voriges Release» wieder auf den Stand vor dem roten Deploy.
 9. **Protokoll:** Das `RELEASE`-Manifest liegt im Release. Jeder Prod-Deploy setzt den Git-Tag `deploy/production/<id>` und pusht ihn.
 
@@ -126,6 +126,7 @@ Pflicht sind `<UMGEBUNG>_ZIEL`, `<UMGEBUNG>_BASIS` und `<UMGEBUNG>_URL` für die
 | `CACHE_CMD`                                 | leer             | Cache leeren und aufbauen nach der Migration.                                                                                                                                                                                                               |
 | `MAINTENANCE_ON_CMD`, `MAINTENANCE_OFF_CMD` | leer             | Wartungsmodus an und aus. Läuft bei anstehender Migration und bei `rollback --with-db`. Siehe «Wartungsmodus».                                                                                                                                              |
 | `QUIESCE_CMD`, `RESUME_CMD`                 | leer             | Crons und Worker anhalten und wieder starten. Läuft bei Deploy und Rollback.                                                                                                                                                                                |
+| `RELEASE_LOESCHEN_CMD`                      | leer             | Löscht ein altes Release, wenn `rm -rf` scheitert. Läuft in `releases/`, `DEPLOY_RELEASE` nennt das Release. Siehe «Alte Releases löschen».                                                                                                                 |
 | `SMOKE_CHECKS`                              | leer             | `"METHODE PFAD CODE"`, getrennt durch `\|`, z. B. `"GET / 200\|GET /login 200"`. Leer heisst: kein Smoke-Test, nur eine Warnung.                                                                                                                            |
 
 Mit `QUELLE` bleibt `deploy.conf` in der Repo-Wurzel. `export-ignore` wirkt dann nur aus einer `.gitattributes` im Unterordner, nicht aus der in der Repo-Wurzel.
@@ -133,6 +134,21 @@ Alle Befehle (`*_CMD`, `BUILD_ZIEL`) laufen mit `bash -euo pipefail`. Die bash l
 Braucht ein Befehl etwas daraus, setzt er es selbst.
 Auf dem Ziel sehen sie die Variablen `DEPLOY_BASIS`, `DEPLOY_UMGEBUNG` und `DEPLOY_RELEASE`.
 `*_CMD` ausser `VERIFY_CMD` und `MIGRATIONS_CMD` laufen in der laufenden Instanz. `DB_DUMP_CMD` läuft dort auch, beim ersten Deploy in `<BASIS>`.
+
+### Alte Releases löschen
+
+Nach dem Umschalten löscht der Deploy die Releases über `KEEP_RELEASES` mit `rm -rf` als SSH-Benutzer.
+Die App legt zur Laufzeit oft Ordner mit eigenen Rechten im Release an, z. B. `www-data` mit 0755 unter `var/cache/`.
+Solche Ordner kann der SSH-Benutzer nicht leeren. Ein ACL-Eintrag hilft nicht, wenn die App die Maske auf `r-x` setzt.
+
+- Scheitert `rm -rf`, läuft `RELEASE_LOESCHEN_CMD` im Ordner `releases/`. `DEPLOY_RELEASE` nennt das Release.
+- Danach löscht `rm -rf` den Rest.
+- Bleibt etwas liegen, meldet der Deploy eine Warnung. Smoke-Test und Tag laufen weiter, der Lauf bleibt grün.
+- Der nächste Deploy versucht das Löschen wieder.
+- Ohne `RELEASE_LOESCHEN_CMD` bleibt das Release liegen. Die Warnung nennt den Schlüssel.
+
+Beispiel mit sudo: `RELEASE_LOESCHEN_CMD='sudo -n rm -rf -- "$DEPLOY_BASIS/releases/$DEPLOY_RELEASE"'`.
+Erlaube dafür in sudoers nur diesen Befehl. Ohne sudo geht es als App-Benutzer, z. B. `sudo -n -u www-data rm -rf -- "$DEPLOY_RELEASE/var/cache"`. Den Rest löscht dann der Deploy.
 
 ### Wartungsmodus
 

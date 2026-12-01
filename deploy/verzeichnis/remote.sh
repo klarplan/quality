@@ -88,6 +88,27 @@ laufend() {
   if id_gueltig "$id"; then printf '%s\n' "$id"; fi
 }
 
+# release_loeschen <name> — löscht releases/<name>. Die laufende App legt im Release
+# Ordner mit eigenen Rechten an, z. B. www-data mit 0755. rm -rf als SSH-Benutzer
+# scheitert daran. Dann läuft RELEASE_LOESCHEN_CMD in releases/, DEPLOY_RELEASE nennt
+# das Release. Danach löscht rm -rf den Rest. Bleibt etwas liegen, gibt es nur eine
+# Warnung: Der Tausch ist fertig, Smoke-Test und Protokoll sollen noch laufen.
+# Der nächste Deploy versucht es wieder.
+release_loeschen() {
+  local name="$1" pfad="$RELEASES/$1"
+  rm -rf "${pfad:?}" 2>/dev/null && return 0
+  if [ -n "${RELEASE_LOESCHEN_CMD:-}" ]; then
+    DEPLOY_RELEASE="$name" hook RELEASE_LOESCHEN_CMD "$RELEASES" || warn "RELEASE_LOESCHEN_CMD rot für Release $name"
+    rm -rf "${pfad:?}" 2>/dev/null || true
+  fi
+  [ -e "$pfad" ] || return 0
+  if [ -n "${RELEASE_LOESCHEN_CMD:-}" ]; then
+    warn "Release $name nicht vollständig gelöscht, auch nicht mit RELEASE_LOESCHEN_CMD. Prüfe $pfad."
+  else
+    warn "Release $name nicht vollständig gelöscht: Dateien eines anderen Benutzers. Setz RELEASE_LOESCHEN_CMD, z. B. sudo -n rm -rf -- \"\$DEPLOY_BASIS/releases/\$DEPLOY_RELEASE\"."
+  fi
+}
+
 # releases_aufraeumen — behält KEEP_RELEASES Releases, die laufende Instanz mitgezählt.
 releases_aufraeumen() {
   local aktuell name d
@@ -102,7 +123,7 @@ releases_aufraeumen() {
   while IFS= read -r name; do
     [ -n "$name" ] || continue
     log "entferne Release $name"
-    rm -rf "${RELEASES:?}/$name"
+    release_loeschen "$name"
   done < <(all_but_newest $((KEEP_RELEASES - 1)) "${inaktiv[@]}")
 }
 
