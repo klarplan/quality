@@ -68,14 +68,34 @@ schluessel_uebernehmen() {
   shopt -u nullglob
 }
 
-# ssh_link <home> <lauf_ssh> <sicherung>: ~/.ssh wird ein Link auf den
-# Laufzeit-Ordner. Ein echtes ~/.ssh verschiebt die Funktion nach <sicherung>.
-ssh_link() {
+# root_besitz <pfad>: Gibt den Pfad root, ohne einem Link zu folgen.
+root_besitz() {
+  chown -h root:root "$1"
+}
+
+# home_neu <home> <lauf_ssh> <sicherung>: Das Home des Runner-Users gehört
+# root und enthält nur den Link .ssh auf den Laufzeit-Ordner. Ein Job kann
+# dort nichts ablegen. Das Home des Jobs liegt in RUN_DIR (runner-loop.sh).
+# Steht im Home mehr als dieser Link, verschiebt die Funktion es nach
+# <sicherung>. Die Sicherung kann private Schlüssel enthalten.
+home_neu() {
   local home=$1 ziel=$2 sicherung=$3
-  if [[ -d "$home/.ssh" && ! -L "$home/.ssh" ]]; then
-    mv "$home/.ssh" "$sicherung"
+  if [[ -d $home && ! -L $home ]]; then
+    if [[ $(ls -A "$home") == ".ssh" && -L "$home/.ssh" && $(readlink "$home/.ssh") == "$ziel" ]]; then
+      root_besitz "$home"
+      chmod 0755 "$home"
+      return 0
+    fi
+    mv "$home" "$sicherung"
   fi
+  install -d -m 0755 "$home"
+  root_besitz "$home"
   ln -sfn "$ziel" "$home/.ssh"
+  root_besitz "$home/.ssh"
+  if [[ $(readlink "$home/.ssh") != "$ziel" ]]; then
+    echo "${home}/.ssh zeigt nicht auf ${ziel}." >&2
+    return 1
+  fi
 }
 
 if [[ ${BASH_SOURCE[0]} != "$0" ]]; then
@@ -90,6 +110,12 @@ for f in job-started.sh runner-loop.sh schluessel-lib.sh deploy-runner.service \
   deploy-runner-rollback.service ziel-schluessel.sh login-test.sh; do
   [[ -f "$HIER/$f" ]] || { echo "$f fehlt neben provision.sh." >&2; exit 1; }
 done
+# Ohne Zuordnung Repo → Ziel gibt der Loop keinen Schlüssel frei, und jeder
+# Deploy scheitert. Darum Abbruch, bevor ein Dienst stoppt.
+if [[ ! -f $BASE/repo-ziele.conf ]]; then
+  echo "$BASE/repo-ziele.conf fehlt. Zuerst aus agent-desk kopieren (doc/deploy-runner/repo-ziele.conf)." >&2
+  exit 1
+fi
 
 echo "==> Swap (2 GB, swappiness 10)"
 # Ohne Swap beendete der OOM-Killer webpack im Deploy-Job (30.11.2026).
@@ -139,6 +165,10 @@ if [[ ! -f "$BASE/.deps-ok" ]]; then
 fi
 
 echo "==> Hook, Loop und Dienst"
+# Beide Dienste stoppen. Sonst läuft ein alter Loop mit neuem Hook, oder
+# ein laufender Deploy verliert mitten im Lauf ~/.ssh. Ein laufender Job
+# bricht dabei ab: provision.sh nur starten, wenn kein Job läuft.
+systemctl stop deploy-runner deploy-runner-rollback 2>/dev/null || true
 # root-eigen: Ein zugelassener Job läuft als deploy und darf den Hook
 # nicht ändern. Sonst schaltet er den Schutz für alle späteren Läufe ab.
 install -o root -g root -m 0755 "$HIER/job-started.sh" "$BASE/job-started.sh"
@@ -159,11 +189,12 @@ echo "==> Schlüssel je Job"
 install -d -o root -g root -m 0700 /etc/deploy-runner/ziele
 schluessel_uebernehmen /home/deploy/.ssh "$ZIELE_DIR"
 for u in deploy deploy-rb; do
-  ssh_link "/home/$u" "$LAUF_DIR/$u/ssh" "/root/ssh-vor-schluessel-je-job-$u-$(date +%Y%m%d-%H%M%S)"
+  home_neu "/home/$u" "$LAUF_DIR/$u/ssh" "/root/home-vor-schluessel-je-job-$u-$(date +%Y%m%d-%H%M%S)"
 done
-if [[ ! -f $BASE/repo-ziele.conf ]]; then
-  echo "    $BASE/repo-ziele.conf fehlt. Ohne sie gibt der Loop keinen Schlüssel frei."
-fi
+# npm-Cache je Repo. repos/ nur für root: Ein Job kommt nie an den Cache
+# eines anderen Repos. runner-loop.sh verschiebt ihn je Job in den Slot.
+install -d -o root -g root -m 0755 /var/cache/deploy-runner /var/cache/deploy-runner/aktiv
+install -d -o root -g root -m 0700 /var/cache/deploy-runner/repos
 
 echo "==> cron und at nur für root"
 printf 'root\n' >/etc/cron.allow
@@ -195,6 +226,18 @@ EOF
 if ! sshd -t; then
   rm -f /etc/ssh/sshd_config.d/00-hardening.conf
   echo "sshd -t meldet einen Fehler. 00-hardening.conf ist wieder entfernt." >&2
+  exit 1
+fi
+
+# Die Runner-User melden sich nie per SSH an. Ein Job könnte sonst einen
+# eigenen Schlüssel hinterlegen und vor dem nächsten Job eine Anfrage
+# schreiben. Der Notweg vom mini läuft über root und bleibt.
+cat >/etc/ssh/sshd_config.d/10-deploy-runner.conf <<'EOF'
+DenyUsers deploy deploy-rb
+EOF
+if ! sshd -t; then
+  rm -f /etc/ssh/sshd_config.d/10-deploy-runner.conf
+  echo "sshd -t meldet einen Fehler. 10-deploy-runner.conf ist wieder entfernt." >&2
   exit 1
 fi
 systemctl reload ssh

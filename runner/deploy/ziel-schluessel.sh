@@ -47,6 +47,20 @@ if [[ ${#ZIELE[@]} -eq 0 ]]; then
 fi
 
 SSH_DIR=${ZIELE_DIR:-/etc/deploy-runner/ziele}
+
+# Vor «Schlüssel je Job» lagen die Schlüssel in ~/.ssh von deploy. Die Ziele
+# kennen genau diese. provision.sh übernimmt sie nach SSH_DIR. Läuft dieses
+# Skript vorher, entstünden neue Schlüssel, die kein Ziel kennt.
+ALT_SSH=${ALT_SSH:-/home/deploy/.ssh}
+shopt -s nullglob
+neu=("$SSH_DIR"/ziel-*)
+alt=()
+[[ -d $ALT_SSH && ! -L $ALT_SSH ]] && alt=("$ALT_SSH"/ziel-*)
+shopt -u nullglob
+if [[ ${#neu[@]} -eq 0 && ${#alt[@]} -gt 0 ]]; then
+  echo "In ${ALT_SSH} liegen noch Schlüssel. Zuerst provision.sh ausführen, es übernimmt sie." >&2
+  exit 1
+fi
 install -d -m 700 "$SSH_DIR"
 chmod 700 "$SSH_DIR"
 
