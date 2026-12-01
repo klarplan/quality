@@ -140,7 +140,8 @@ Die Eingaben sind `umgebung`, `aktion`, `release`, `mit_db` und `bestaetigung`.
 `mit_db` gilt nur für `rollback` und braucht `bestaetigung` = `<umgebung>-mit-db`. Diese Eingabe ist die Warnung: Alle Daten seit dem Deploy gehen verloren.
 Die Board-Regel bleibt: René gibt jeden Prod-Deploy frei.
 
-Auf dem Runner fehlt `vendor/`. `bin/deploy` liest darum die SHA von `standout/quality` mit `jq` aus `composer.lock` oder `package-lock.json`.
+Auf dem Runner fehlen `vendor/` und `node_modules/`. `bin/deploy` liest darum die SHA von `standout/quality` aus dem Lockfile.
+`jq` liest `composer.lock` und `package-lock.json`, `sed` liest `pnpm-lock.yaml`. Es gilt das erste Lockfile mit einer SHA, in dieser Reihenfolge.
 Danach lädt es `https://github.com/klarplan/quality/archive/<sha>.tar.gz`. Ein Branch-Name im Lockfile gilt nicht.
 
 Ein Repo mit mehreren Images hält eine Konfiguration je Image. Die Umgebungsvariable `DEPLOY_CONF` wählt sie, z. B. `DEPLOY_CONF: deploy/${{ inputs.server }}.conf` im Schritt `bin/deploy`.
