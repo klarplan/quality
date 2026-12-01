@@ -19,6 +19,7 @@
 #                      Mit --nur-bei-migration nur, wenn im Stage eine Migration ansteht.
 #   vorher             ID des vorigen Release (leer, wenn es keines gibt).
 #   rollback <id> [--with-db]   Tausch zurück auf releases/<id>, optional mit Dump.
+#                      Läuft <id> schon, spielt --with-db nur den Dump ein.
 #   status             laufendes Release, Releases, Backups, Zustand, Platz.
 set -euo pipefail
 
@@ -431,33 +432,57 @@ dump_fuer() {
   printf '%s' "$treffer"
 }
 
-# rollback_kern <id> <with_db> <dump> <auto> — läuft wie umschalten_kern in einer Subshell.
+# rollback_kern <id> <with_db> <dump> <auto> <ohne_tausch> — läuft wie umschalten_kern
+# in einer Subshell.
 # Mit --with-db schaltet der Rollback den Wartungsmodus wie ein Deploy mit Migration:
 # MAINTENANCE_ON_CMD vor dem Tausch in der alten Instanz, MAINTENANCE_OFF_CMD nach dem
 # Restore in der Ziel-Instanz. Während des Restore beantwortet so kein Code die Anfragen.
+# ohne_tausch=1: Das Ziel läuft schon (nach rotem Restore oder Auto-Rollback). Der Lauf
+# spielt nur den Dump ein. Ein Tausch schöbe bei mv LIVE weg, obwohl releases/<id> fehlt.
 rollback_kern() {
-  local id="$1" with_db="$2" dump="$3" auto="$4" aktuell wartung=0
-  aktuell="$(laufend)"
-  if [ -e "$LIVE" ] && [ -z "$aktuell" ]; then aktuell="$(date -u +%Y%m%d-%H%M%S)-vorher"; fi
+  local id="$1" with_db="$2" dump="$3" auto="$4" ohne_tausch="$5" aktuell wartung=0 offen_vorher=""
+  if [ "$ohne_tausch" = 1 ]; then
+    # Ein roter Restore liess den Zustand neu=<id> offen. Sein alt ist das verlassene
+    # Release und wird am Ende vorher. Der neue Zustand nennt als alt das Ziel selbst:
+    # Bricht auch dieser Lauf ab, findet rollback ohne ID wieder das Ziel. Das verlassene
+    # Release wandert darum in die Zeile vorher= und übersteht so weitere rote Läufe.
+    if [ -f "$STATE/umschalten" ] && [ "$(sed -n 's/^neu=//p' "$STATE/umschalten")" = "$id" ]; then
+      offen_vorher="$(sed -n 's/^vorher=//p' "$STATE/umschalten")"
+      [ -n "$offen_vorher" ] || offen_vorher="$(sed -n 's/^alt=//p' "$STATE/umschalten")"
+      [ "$offen_vorher" != "$id" ] || offen_vorher=""
+    fi
+    aktuell="$id"
+  else
+    aktuell="$(laufend)"
+    if [ -e "$LIVE" ] && [ -z "$aktuell" ]; then aktuell="$(date -u +%Y%m%d-%H%M%S)-vorher"; fi
+  fi
   printf 'neu=%s\nalt=%s\n' "$id" "$aktuell" >"$STATE/umschalten"
+  if [ -n "$offen_vorher" ]; then printf 'vorher=%s\n' "$offen_vorher" >>"$STATE/umschalten"; fi
   if [ -e "$LIVE" ]; then hook QUIESCE_CMD "$LIVE"; fi
   if [ "$with_db" = 1 ] && [ -n "${MAINTENANCE_ON_CMD:-}" ] && [ -e "$LIVE" ]; then
     wartung_an
     wartung=1
   fi
-  tauschen "$id" "$aktuell"
-  log "Rollback: läuft jetzt $id, vorher ${aktuell:-nichts}"
+  if [ "$ohne_tausch" = 1 ]; then
+    log "Rollback: $id läuft schon, kein Tausch, nur Restore"
+  else
+    tauschen "$id" "$aktuell"
+    log "Rollback: läuft jetzt $id, vorher ${aktuell:-nichts}"
+  fi
   if [ "$with_db" = 1 ]; then
     if ! gzip -dc "$dump" | hook DB_RESTORE_CMD "$LIVE"; then
-      if [ "$wartung" = 1 ]; then die "DB-Restore aus $dump fehlgeschlagen. Wartungsmodus bleibt an."; fi
-      die "DB-Restore aus $dump fehlgeschlagen"
+      local nochmal="Wiederholen: bin/deploy rollback $UMGEBUNG $id --with-db"
+      if [ "$wartung" = 1 ]; then die "DB-Restore aus $dump fehlgeschlagen. Wartungsmodus bleibt an. $nochmal"; fi
+      die "DB-Restore aus $dump fehlgeschlagen. $nochmal"
     fi
     log "DB aus $dump eingespielt"
   fi
   hook CACHE_CMD "$LIVE" || warn "CACHE_CMD fehlgeschlagen"
   if [ "$wartung" = 1 ]; then hook MAINTENANCE_OFF_CMD "$LIVE" || warn "MAINTENANCE_OFF_CMD fehlgeschlagen"; fi
   hook RESUME_CMD "$LIVE" || warn "RESUME_CMD fehlgeschlagen"
-  if [ "$auto" = 1 ]; then
+  if [ "$ohne_tausch" = 1 ]; then
+    if [ -n "$offen_vorher" ]; then printf '%s\n' "$offen_vorher" >"$STATE/vorher"; fi
+  elif [ "$auto" = 1 ]; then
     # Das rote Release ist kein sinnvolles Ziel für den nächsten Rollback.
     if [ -f "$STATE/vorher-davor" ]; then mv "$STATE/vorher-davor" "$STATE/vorher"; else rm -f "$STATE/vorher"; fi
   else
@@ -468,7 +493,7 @@ rollback_kern() {
 }
 
 cmd_rollback() {
-  local id="" with_db=0 auto=0 dump="" a
+  local id="" with_db=0 auto=0 ohne_tausch=0 dump="" a
   for a in "$@"; do
     case "$a" in
       --with-db) with_db=1 ;;
@@ -485,19 +510,25 @@ cmd_rollback() {
   [ -n "$id" ] || id="$(cmd_vorher)"
   [ -n "$id" ] || die "kein voriges Release für den Rollback"
   release_id_pruefen "$id"
-  [ "$id" != "$(laufend)" ] || die "Release $id läuft schon"
-  [ -d "$RELEASES/$id" ] || die "Release $id liegt nicht auf dem Ziel (bin/deploy status zeigt die Liste)"
-  case "$id" in
-    *-vorher) ;;
-    *) [ "$(release_von "$RELEASES/$id")" = "$id" ] || die "releases/$id hat kein passendes RELEASE-Manifest" ;;
-  esac
+  if [ "$id" = "$(laufend)" ]; then
+    # Mit --with-db darf das Ziel schon laufen: nach rotem Restore oder Auto-Rollback
+    # spielt nur so ein Lauf den Dump ein. laufend hat das Manifest in LIVE geprüft.
+    [ "$with_db" = 1 ] || die "Release $id läuft schon"
+    ohne_tausch=1
+  else
+    [ -d "$RELEASES/$id" ] || die "Release $id liegt nicht auf dem Ziel (bin/deploy status zeigt die Liste)"
+    case "$id" in
+      *-vorher) ;;
+      *) [ "$(release_von "$RELEASES/$id")" = "$id" ] || die "releases/$id hat kein passendes RELEASE-Manifest" ;;
+    esac
+  fi
   if [ "$with_db" = 1 ]; then
     [ -n "${DB_RESTORE_CMD:-}" ] || die "keine DB konfiguriert: DB_RESTORE_CMD ist leer"
     dump="$(dump_fuer "$id")"
     [ -n "$dump" ] || die "Kein Dump nach Release $id in $BACKUPS. Ein Deploy ohne anstehende Migration zieht kein Backup (Verzeichnis mit BACKUP_NUR_BEI_MIGRATION, Image immer). Die DB passt dann ohne Restore zu $id. Einen älteren Stand liefert nur das Backup ausserhalb des Deploys."
   fi
   DEPLOY_RELEASE="$id"
-  geschuetzt rollback_kern "$id" "$with_db" "$dump" "$auto"
+  geschuetzt rollback_kern "$id" "$with_db" "$dump" "$auto" "$ohne_tausch"
 }
 
 cmd_status() {

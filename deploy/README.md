@@ -145,6 +145,7 @@ Deploy und `rollback --with-db` schalten den Wartungsmodus gleich:
 - Ein roter `MIGRATE_CMD` oder ein roter Restore lässt den Wartungsmodus an. `MAINTENANCE_OFF_CMD` läuft dann nicht.
 - `MAINTENANCE_OFF_CMD` läuft nur in der Ziel-Instanz. Ein Marker in der alten Instanz bleibt dort liegen. Ein späterer Rollback auf diese Instanz zeigt sonst die Wartungsseite. Entferne den Marker darum in allen Releases, in `MAINTENANCE_OFF_CMD` oder in `RESUME_CMD`.
 - Ein Rollback ohne `--with-db` schaltet keinen Wartungsmodus.
+- Läuft das Ziel schon, gibt es keinen Tausch. `MAINTENANCE_ON_CMD` läuft dann in der Ziel-Instanz selbst, `DEPLOY_RELEASE` nennt sie. Bei `mv` fehlt `releases/$DEPLOY_RELEASE`. Der Befehl muss darum auch im Arbeitsverzeichnis wirken und einen fehlenden Ordner überspringen.
 
 ## Umgebungsvariablen
 
@@ -203,6 +204,10 @@ Der Code-Rollback ist der Normalfall. Eine Migration muss darum mit dem Code des
 Fehlt dieser Dump, nennt die Meldung den häufigsten Grund: Der Deploy danach hatte keine anstehende Migration und zog kein Backup.
 Mit `--with-db` läuft der Rollback so: `QUIESCE_CMD`, `MAINTENANCE_ON_CMD`, Tausch, `DB_RESTORE_CMD`, `CACHE_CMD`, `MAINTENANCE_OFF_CMD`, `RESUME_CMD`.
 Während des Restore beantwortet so kein Code Anfragen auf einer halb eingespielten DB. Ohne `MAINTENANCE_ON_CMD` fehlt dieser Schutz.
+Mit `--with-db` darf das Ziel schon laufen. Der Lauf tauscht dann nicht: `QUIESCE_CMD`, `MAINTENANCE_ON_CMD`, `DB_RESTORE_CMD`, `CACHE_CMD`, `MAINTENANCE_OFF_CMD`, `RESUME_CMD`.
+So geht ein roter Restore ein zweites Mal, und nach einem Auto-Rollback kommt der Dump von vor dem roten Deploy zurück.
+`DB_RESTORE_CMD` muss dafür einen halb eingespielten Stand überschreiben, z. B. mit `DROP TABLE` im Dump.
+Ohne `--with-db` bricht ein Rollback auf das laufende Release ab.
 Ohne ID nimmt `rollback` das vorige Release. Nach einem Abbruch im Umschalten nimmt es das alte Release aus `.deploy/umschalten`.
 Die Release-ID muss die Form `JJJJMMTT-hhmmss-<sha7>` haben. Ein Release ohne passendes `RELEASE`-Manifest ist kein Ziel für den Rollback.
 `status` zeigt die Release-IDs.
@@ -218,14 +223,14 @@ Scheitert ein Lauf vor dem Umschalten, entfernt er seinen Stage aus `releases/`.
 Das Umschalten läuft auf dem Ziel in einem Prozess, der ein Ende der SSH-Verbindung übersteht (Neustart des Runners um 03:00).
 Vor dem Tausch schreibt er `.deploy/umschalten`, danach löscht er die Datei.
 
-| Abbruch in                                     | Zustand                                                             | Was tun                                                                                                                                                  |
-| ---------------------------------------------- | ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Preflight, Gate, Build, Backup, Stage, Prüfung | laufende Instanz unverändert, evtl. ein Stage in `releases/`        | Ursache beheben, neu deployen. Alte Stages räumt `KEEP_RELEASES` weg.                                                                                    |
-| zwischen den zwei `mv` (Profil `mv`)           | `LIVE` fehlt                                                        | Der nächste Lauf (auch `status`) stellt das alte Release wieder her.                                                                                     |
-| Migration oder Cache                           | neue Instanz läuft, Wartungsmodus evtl. an, Zustand offen           | `bin/deploy rollback <umgebung> <alte-id>`, nach Migration mit `--with-db`.                                                                              |
-| Restore bei `rollback --with-db`               | Ziel-Instanz läuft, Wartungsmodus an (falls gesetzt), Zustand offen | Dump aus der Meldung von Hand einspielen, Wartung von Hand aus, Zustand freigeben. Ein zweiter Rollback auf dasselbe Release geht nicht: Es läuft schon. |
-| Smoke-Test rot                                 | Auto-Rollback auf das vorige Release, Exit 1                        | Ursache beheben. Beim ersten Deploy gibt es kein voriges Release.                                                                                        |
-| Sperre liegt                                   | zweiter Lauf bricht ab                                              | warten, bis der erste Lauf endet. Lief er sicher nicht mehr: `DEPLOY_SPERRE_BRECHEN=1`                                                                   |
+| Abbruch in                                     | Zustand                                                             | Was tun                                                                                                                                                                                              |
+| ---------------------------------------------- | ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Preflight, Gate, Build, Backup, Stage, Prüfung | laufende Instanz unverändert, evtl. ein Stage in `releases/`        | Ursache beheben, neu deployen. Alte Stages räumt `KEEP_RELEASES` weg.                                                                                                                                |
+| zwischen den zwei `mv` (Profil `mv`)           | `LIVE` fehlt                                                        | Der nächste Lauf (auch `status`) stellt das alte Release wieder her.                                                                                                                                 |
+| Migration oder Cache                           | neue Instanz läuft, Wartungsmodus evtl. an, Zustand offen           | `bin/deploy rollback <umgebung> <alte-id>`, nach Migration mit `--with-db`.                                                                                                                          |
+| Restore bei `rollback --with-db`               | Ziel-Instanz läuft, Wartungsmodus an (falls gesetzt), Zustand offen | Ursache beheben, dann `bin/deploy rollback <umgebung> <id> --with-db` wiederholen. Immer mit ID: Ohne ID nimmt `rollback` das Release aus dem Zustand, nach dem ersten roten Restore das verlassene. |
+| Smoke-Test rot                                 | Auto-Rollback auf das vorige Release, Exit 1                        | Ursache beheben. Beim ersten Deploy gibt es kein voriges Release. Lief eine Migration, holt `bin/deploy rollback <umgebung> <vorige-id> --with-db` die DB von vor dem Deploy.                        |
+| Sperre liegt                                   | zweiter Lauf bricht ab                                              | warten, bis der erste Lauf endet. Lief er sicher nicht mehr: `DEPLOY_SPERRE_BRECHEN=1`                                                                                                               |
 
 Ein offener Zustand blockiert den nächsten `deploy`.
 Der Ausweg ist `rollback` oder nach der Prüfung `DEPLOY_ZUSTAND_FREIGEBEN=1`.
