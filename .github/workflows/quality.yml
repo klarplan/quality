@@ -13,6 +13,9 @@ jobs:
   pruefen:
     name: quality (Node ${{ matrix.node }})
     runs-on: ubuntu-latest
+    # Ein grüner Lauf braucht wenige Minuten. Ohne Frist hing ein Test ab 4f0fee7
+    # stundenlang, bis jemand abbrach (01.12.2026). Danach endet der Job rot.
+    timeout-minutes: 30
     permissions:
       contents: read
       # Der Tamper-Check sucht im Push-Lauf den letzten grünen Lauf auf main.
