@@ -13,10 +13,24 @@ Environment=RUNNER_USER=deploy-rb
 Environment=RUNNER_LABEL=deploy-rollback
 Environment=RUN_DIR=/opt/deploy-runner/run-rollback
 ExecStart=/opt/deploy-runner/runner-loop.sh
+# Leert den Schlüssel des Jobs auch, wenn der Loop abbricht.
+ExecStopPost=/opt/deploy-runner/runner-loop.sh aufraeumen
 # Ein Runner nimmt genau einen Job. Danach startet systemd einen neuen.
 Restart=always
 RestartSec=10
 KillMode=control-group
+# Sandbox je Lauf. Der Dienst startet je Job neu.
+# ProtectProc: Ein Job sieht keine fremden Prozesse, auch nicht die
+# JIT-Konfiguration des anderen Runners in dessen Befehlszeile.
+# PrivateTmp, PrivateIPC: eigenes /tmp, /var/tmp und IPC je Lauf.
+# NoNewPrivileges: kein Wechsel über setuid-Programme.
+ProtectProc=invisible
+PrivateTmp=yes
+PrivateIPC=yes
+NoNewPrivileges=yes
+# Kein System-Bus: Ein Job startet so über logind keinen Dienst ausserhalb
+# dieser Sandbox (Linger). Der Runner braucht den Bus nicht.
+InaccessiblePaths=/run/dbus/system_bus_socket
 TimeoutStopSec=60
 
 [Install]

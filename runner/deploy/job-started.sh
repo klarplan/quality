@@ -20,6 +20,11 @@
 # runner-loop.sh danach mit einem frischen Runner neu.
 # Der andere Runner läuft unter dem anderen User und läuft weiter.
 #
+# Schlüssel je Job: Nach der Zulassung schreibt der Hook das Repo nach
+# $LAUF_DIR/<user>/anfrage/repo. runner-loop.sh (root) legt dann genau den
+# Schlüssel des Ziels ab, das zum Repo gehört. Kommt ssh/config nicht
+# innerhalb von WARTEN Sekunden, weist der Hook den Lauf ab.
+#
 # Fehlt eine Variable, gilt der Lauf als abgewiesen.
 # Mit «source» geladen, führt das Skript nichts aus.
 # Den Test dazu enthält lib/runner-deploy-hook.test.mjs.
@@ -29,6 +34,10 @@ set -uo pipefail
 ORG="standout-ch"
 REF="refs/heads/main"
 WORKFLOW=".github/workflows/deploy.yml"
+# Fest, nicht aus der Umgebung: Der Schutz hängt so nicht davon ab, welche
+# Variablen der Runner dem Hook mitgibt.
+LAUF_DIR=/run/deploy-runner
+WARTEN=30
 
 # ich: User, unter dem der Runner läuft (deploy oder deploy-rb).
 ich() {
@@ -48,6 +57,20 @@ abweisen() {
   logger -t deploy-runner "Lauf abgewiesen ($(ich)): $1 (${GITHUB_REPOSITORY:-?} ${GITHUB_WORKFLOW_REF:-?})" 2>/dev/null || true
   runner_beenden
   exit 1
+}
+
+# schluessel_anfordern <repo>: Fordert den Schlüssel des Repos beim Loop an
+# und wartet auf ihn. Weist ab, wenn er nicht kommt.
+schluessel_anfordern() {
+  local repo=$1 basis i
+  basis="${LAUF_DIR}/$(ich)"
+  printf '%s\n' "$repo" >"$basis/anfrage/repo" 2>/dev/null ||
+    abweisen "Anfrage für den Schlüssel nicht möglich."
+  for ((i = 0; i < WARTEN * 10; i++)); do
+    [[ -f "$basis/ssh/config" ]] && return 0
+    sleep 0.1
+  done
+  abweisen "Kein Schlüssel für '${repo}'. Fehlt das Repo in repo-ziele.conf?"
 }
 
 main() {
@@ -75,6 +98,7 @@ main() {
     *) abweisen "User: '${user}'." ;;
   esac
 
+  schluessel_anfordern "$repo"
   echo "Deploy-Runner: Lauf zugelassen (${workflow_ref})."
   exit 0
 }
