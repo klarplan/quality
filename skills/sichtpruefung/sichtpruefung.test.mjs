@@ -70,6 +70,10 @@ test('hatUeberlauf meldet Seite oder Element, sonst nicht', () => {
 
 const fixture = (/** @type {string} */ name) => new URL(`./fixtures/${name}`, import.meta.url).href
 
+// Frist für jeden Test, der Chrome startet. node --test hat keine eigene Frist.
+// Ein Hänger endet so rot nach einer Minute statt erst beim Job-Timeout.
+const MIT_CHROME = { timeout: 60_000 }
+
 /** @type {string[]} */
 const angelegt = []
 after(() => Promise.all(angelegt.map((o) => rm(o, { recursive: true, force: true }))))
@@ -105,17 +109,21 @@ async function istPng(datei) {
   return kopf.equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
 }
 
-test('pruefe: Seite ohne Überlauf meldet keine Variante und speichert vier PNGs', async () => {
-  const { aus, befund } = await pruefeFixture('ok.html')
-  assert.deepEqual(ueberlaufend(befund), [])
-  assert.equal(befund.varianten.length, 4)
-  for (const v of befund.varianten) {
-    assert.equal(v.png, path.join(aus, `${v.breite}-${v.schema}.png`))
-    assert.ok(await istPng(v.png), `${v.png} ist kein PNG`)
-  }
-})
+test(
+  'pruefe: Seite ohne Überlauf meldet keine Variante und speichert vier PNGs',
+  MIT_CHROME,
+  async () => {
+    const { aus, befund } = await pruefeFixture('ok.html')
+    assert.deepEqual(ueberlaufend(befund), [])
+    assert.equal(befund.varianten.length, 4)
+    for (const v of befund.varianten) {
+      assert.equal(v.png, path.join(aus, `${v.breite}-${v.schema}.png`))
+      assert.ok(await istPng(v.png), `${v.png} ist kein PNG`)
+    }
+  },
+)
 
-test('pruefe: überlaufende .flaeche zeigt sich nur auf 320 px', async () => {
+test('pruefe: überlaufende .flaeche zeigt sich nur auf 320 px', MIT_CHROME, async () => {
   const { befund } = await pruefeFixture('ueberlauf.html')
   assert.deepEqual(ueberlaufend(befund), ['320-hell', '320-dunkel'])
   const v = befund.varianten.find((x) => x.breite === 320 && x.schema === 'hell')
@@ -127,14 +135,14 @@ test('pruefe: überlaufende .flaeche zeigt sich nur auf 320 px', async () => {
   assert.ok((v?.elemente[0]?.clientWidth ?? 999) < 320)
 })
 
-test('pruefe: Seite überläuft nur im Dunkelmodus', async () => {
+test('pruefe: Seite überläuft nur im Dunkelmodus', MIT_CHROME, async () => {
   const { befund } = await pruefeFixture('dunkel.html')
   assert.deepEqual(ueberlaufend(befund), ['1100-dunkel', '320-dunkel'])
   const v = befund.varianten.find((x) => x.breite === 1100 && x.schema === 'dunkel')
   assert.ok((v?.seite.scrollWidth ?? 0) >= 2000)
 })
 
-test('main: Überlauf ergibt Exit 1 und einen lesbaren befund.json', async () => {
+test('main: Überlauf ergibt Exit 1 und einen lesbaren befund.json', MIT_CHROME, async () => {
   const aus = await ordner('sichtpruefung-test-')
   const code = await main([fixture('ueberlauf.html'), '--selektor', '.flaeche', '--aus', aus], {
     quiet: true,
@@ -161,27 +169,31 @@ test('main: fehlendes Chrome ergibt Exit 2 und lässt kein Profil zurück', asyn
 
 // Auf dem CI-Runner liest der erste Chrome-Start die Programmdateien kalt von
 // der Platte. Das dauerte bis zu 11 s (Diagnose-Lauf 43471596973).
-test('pruefe: ein Chrome mit 11 s Kaltstart liefert trotzdem einen Befund', async () => {
-  const echt = [
-    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-    '/usr/bin/google-chrome',
-    '/usr/bin/google-chrome-stable',
-    '/usr/bin/chromium',
-    '/usr/bin/chromium-browser',
-  ].find((p) => existsSync(p))
-  assert.ok(echt, 'kein Chrome installiert')
-  const langsam = path.join(await ordner('sichtpruefung-langsam-'), 'chrome')
-  await writeFile(langsam, `#!/bin/sh\nsleep 11\nexec "${echt}" "$@"\n`, { mode: 0o755 })
-  const alt = process.env['SICHTPRUEFUNG_CHROME']
-  process.env['SICHTPRUEFUNG_CHROME'] = langsam
-  try {
-    const { befund } = await pruefeFixture('ok.html')
-    assert.equal(befund.varianten.length, 4)
-  } finally {
-    if (alt === undefined) delete process.env['SICHTPRUEFUNG_CHROME']
-    else process.env['SICHTPRUEFUNG_CHROME'] = alt
-  }
-})
+test(
+  'pruefe: ein Chrome mit 11 s Kaltstart liefert trotzdem einen Befund',
+  MIT_CHROME,
+  async () => {
+    const echt = [
+      '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+      '/usr/bin/google-chrome',
+      '/usr/bin/google-chrome-stable',
+      '/usr/bin/chromium',
+      '/usr/bin/chromium-browser',
+    ].find((p) => existsSync(p))
+    assert.ok(echt, 'kein Chrome installiert')
+    const langsam = path.join(await ordner('sichtpruefung-langsam-'), 'chrome')
+    await writeFile(langsam, `#!/bin/sh\nsleep 11\nexec "${echt}" "$@"\n`, { mode: 0o755 })
+    const alt = process.env['SICHTPRUEFUNG_CHROME']
+    process.env['SICHTPRUEFUNG_CHROME'] = langsam
+    try {
+      const { befund } = await pruefeFixture('ok.html')
+      assert.equal(befund.varianten.length, 4)
+    } finally {
+      if (alt === undefined) delete process.env['SICHTPRUEFUNG_CHROME']
+      else process.env['SICHTPRUEFUNG_CHROME'] = alt
+    }
+  },
+)
 
 /** Zählt laufende Chrome-Prozesse mit Wegwerf-Profil aus diesen Tests. */
 function chromeProzesse() {
@@ -228,7 +240,7 @@ test('main: unbekanntes Schema ergibt Exit 2', async () => {
   assert.equal(await main([fixture('ok.html'), '--schemata', 'grau'], { quiet: true }), 2)
 })
 
-test('pruefe: Selektor ohne Treffer meldet keine Elemente', async () => {
+test('pruefe: Selektor ohne Treffer meldet keine Elemente', MIT_CHROME, async () => {
   const aus = await ordner('sichtpruefung-test-')
   const befund = await pruefe({
     ...parseArgs([fixture('ok.html'), '--breiten', '320', '--schemata', 'hell'], '/'),
@@ -261,20 +273,24 @@ test('main: Datei fehlt ergibt Exit 2 ohne Wartezeit und ohne Chrome-Start', asy
   }
 })
 
-test('main: Server antwortet nie ergibt Exit 2 nach der Frist und räumt auf', async () => {
-  const server = await stummerServer()
-  const aus = await ordner('sichtpruefung-test-')
-  try {
-    await erwarteSauberenAbbruch(
-      () => main([server.url, '--frist', '2', '--aus', aus], { quiet: true }),
-      10000,
-    )
-  } finally {
-    server.schliesse()
-  }
-})
+test(
+  'main: Server antwortet nie ergibt Exit 2 nach der Frist und räumt auf',
+  MIT_CHROME,
+  async () => {
+    const server = await stummerServer()
+    const aus = await ordner('sichtpruefung-test-')
+    try {
+      await erwarteSauberenAbbruch(
+        () => main([server.url, '--frist', '2', '--aus', aus], { quiet: true }),
+        10000,
+      )
+    } finally {
+      server.schliesse()
+    }
+  },
+)
 
-test('main: blockierte Seite ergibt Exit 2 nach der Frist und räumt auf', async () => {
+test('main: blockierte Seite ergibt Exit 2 nach der Frist und räumt auf', MIT_CHROME, async () => {
   const aus = await ordner('sichtpruefung-test-')
   await erwarteSauberenAbbruch(
     () => main([fixture('endlos.html'), '--frist', '2', '--aus', aus], { quiet: true }),
@@ -282,7 +298,7 @@ test('main: blockierte Seite ergibt Exit 2 nach der Frist und räumt auf', async
   )
 })
 
-test('main: Absturz von Chrome ergibt Exit 2 und räumt auf', async () => {
+test('main: Absturz von Chrome ergibt Exit 2 und räumt auf', MIT_CHROME, async () => {
   const aus = await ordner('sichtpruefung-test-')
   await erwarteSauberenAbbruch(
     () =>
@@ -291,66 +307,101 @@ test('main: Absturz von Chrome ergibt Exit 2 und räumt auf', async () => {
   )
 })
 
-test('CLI: SIGTERM beendet Chrome, löscht das Profil und endet mit Exit 2', async () => {
-  const server = await stummerServer()
-  const aus = await ordner('sichtpruefung-test-')
-  const vorher = await profile()
-  try {
-    const skript = fileURLToPath(new URL('./sichtpruefung.mjs', import.meta.url))
-    const kind = spawn(process.execPath, [skript, server.url, '--aus', aus], { stdio: 'ignore' })
-    const ende = Date.now() + 10000
-    while ((await profile()).length === vorher.length && Date.now() < ende)
-      await new Promise((r) => setTimeout(r, 50))
-    await new Promise((r) => setTimeout(r, 1000))
-    kind.kill('SIGTERM')
-    const code = await new Promise((r) => kind.once('exit', (c) => r(c)))
-    assert.equal(code, 2)
-    await new Promise((r) => setTimeout(r, 500))
-    assert.deepEqual(await profile(), vorher)
-    assert.equal(chromeProzesse(), 0)
-  } finally {
-    server.schliesse()
-  }
-})
+/**
+ * Startet das CLI als Kindprozess.
+ * Der Listener auf «exit» hängt sofort am Kind. Ein später angehängter
+ * Listener verpasst ein frühes Ende und wartet dann ewig. So hing die Datei
+ * ohne Chrome bis zum CI-Timeout (01.12.2026).
+ * @param {string[]} argumente
+ */
+function starteCli(argumente) {
+  const skript = fileURLToPath(new URL('./sichtpruefung.mjs', import.meta.url))
+  const kind = spawn(process.execPath, [skript, ...argumente], { stdio: 'ignore' })
+  /** @type {Promise<number | null>} */
+  const ende = new Promise((r) => kind.once('exit', (c) => r(c)))
+  return { kind, ende }
+}
+
+/**
+ * Schickt SIGTERM und liefert den Exit-Code.
+ * Endete das Kind schon vorher, scheitert der Test sofort.
+ * @param {ReturnType<typeof starteCli>} cli
+ */
+async function beendeCli({ kind, ende }) {
+  assert.ok(
+    kind.exitCode === null && kind.signalCode === null,
+    `Kind endete vor dem Signal (Exit ${kind.exitCode}). Fehlt Chrome?`,
+  )
+  kind.kill('SIGTERM')
+  return ende
+}
+
+test(
+  'CLI: SIGTERM beendet Chrome, löscht das Profil und endet mit Exit 2',
+  MIT_CHROME,
+  async () => {
+    const server = await stummerServer()
+    const aus = await ordner('sichtpruefung-test-')
+    const vorher = await profile()
+    try {
+      const cli = starteCli([server.url, '--aus', aus])
+      const ende = Date.now() + 10000
+      while ((await profile()).length === vorher.length && Date.now() < ende)
+        await new Promise((r) => setTimeout(r, 50))
+      await new Promise((r) => setTimeout(r, 1000))
+      const code = await beendeCli(cli)
+      assert.equal(code, 2)
+      await new Promise((r) => setTimeout(r, 500))
+      assert.deepEqual(await profile(), vorher)
+      assert.equal(chromeProzesse(), 0)
+    } finally {
+      server.schliesse()
+    }
+  },
+)
 
 // Unter Last dauert der Chrome-Start länger. Ein SIGTERM in dieser Zeit
 // liess Chrome als Waise weiterlaufen. Die Waise schrieb das Profil neu.
-test('CLI: SIGTERM während des Chrome-Starts beendet Chrome und löscht das Profil', async () => {
-  const aus = await ordner('sichtpruefung-test-')
-  const vorher = await profile()
-  const skript = fileURLToPath(new URL('./sichtpruefung.mjs', import.meta.url))
-  const kind = spawn(process.execPath, [skript, fixture('ok.html'), '--aus', aus], {
-    stdio: 'ignore',
-  })
-  const ende = Date.now() + 10000
-  while ((await profile()).length === vorher.length && Date.now() < ende)
-    await new Promise((r) => setTimeout(r, 5))
-  kind.kill('SIGTERM')
-  const code = await new Promise((r) => kind.once('exit', (c) => r(c)))
-  assert.equal(code, 2)
-  await new Promise((r) => setTimeout(r, 500))
-  assert.equal(chromeProzesse(), 0)
-  assert.deepEqual(await profile(), vorher)
-})
+test(
+  'CLI: SIGTERM während des Chrome-Starts beendet Chrome und löscht das Profil',
+  MIT_CHROME,
+  async () => {
+    const aus = await ordner('sichtpruefung-test-')
+    const vorher = await profile()
+    const cli = starteCli([fixture('ok.html'), '--aus', aus])
+    const ende = Date.now() + 10000
+    while ((await profile()).length === vorher.length && Date.now() < ende)
+      await new Promise((r) => setTimeout(r, 5))
+    const code = await beendeCli(cli)
+    assert.equal(code, 2)
+    await new Promise((r) => setTimeout(r, 500))
+    assert.equal(chromeProzesse(), 0)
+    assert.deepEqual(await profile(), vorher)
+  },
+)
 
-test('CLI: Aufruf über einen Symlink ergibt Exit 1 und schreibt befund.json', async () => {
-  const basis = await ordner('sichtpruefung-link-')
-  const link = path.join(basis, 'skill')
-  await symlink(path.dirname(fileURLToPath(import.meta.url)), link, 'dir')
-  const aus = path.join(basis, 'aus')
-  const lauf = spawnSync(
-    process.execPath,
-    [
-      path.join(link, 'sichtpruefung.mjs'),
-      fixture('ueberlauf.html'),
-      '--selektor',
-      '.flaeche',
-      '--aus',
-      aus,
-    ],
-    { encoding: 'utf8' },
-  )
-  assert.equal(lauf.status, 1, lauf.stderr)
-  const befund = JSON.parse(await readFile(path.join(aus, 'befund.json'), 'utf8'))
-  assert.equal(befund.ziel, fixture('ueberlauf.html'))
-})
+test(
+  'CLI: Aufruf über einen Symlink ergibt Exit 1 und schreibt befund.json',
+  MIT_CHROME,
+  async () => {
+    const basis = await ordner('sichtpruefung-link-')
+    const link = path.join(basis, 'skill')
+    await symlink(path.dirname(fileURLToPath(import.meta.url)), link, 'dir')
+    const aus = path.join(basis, 'aus')
+    const lauf = spawnSync(
+      process.execPath,
+      [
+        path.join(link, 'sichtpruefung.mjs'),
+        fixture('ueberlauf.html'),
+        '--selektor',
+        '.flaeche',
+        '--aus',
+        aus,
+      ],
+      { encoding: 'utf8' },
+    )
+    assert.equal(lauf.status, 1, lauf.stderr)
+    const befund = JSON.parse(await readFile(path.join(aus, 'befund.json'), 'utf8'))
+    assert.equal(befund.ziel, fixture('ueberlauf.html'))
+  },
+)
