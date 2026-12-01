@@ -139,22 +139,20 @@ for (const haengt of /** @type {const} */ (['describe', 'ls'])) {
 }
 
 test('post-edit: hängt der Mutagen-Sync, meldet der Hook das vor seinem Zeitlimit', (t) => {
-  const { dir, path } = projekt(t, 'mutagen')
-
-  const start = Date.now()
-  const run = spawnSync(process.execPath, [HOOK], {
-    input: JSON.stringify({ cwd: dir, tool_input: { file_path: join(dir, 'app.ts') } }),
-    encoding: 'utf8',
-    env: { ...process.env, PATH: path },
-    timeout: 30_000,
-  })
-  const seconds = (Date.now() - start) / 1000
+  // Erreicht der Lauf das Zeitlimit des Hooks (8 s), lässt der Hook still
+  // durch und endet mit Exit 0. Darum wird die Prüfung auf Exit 2 rot. Die
+  // Prüfung der Wanduhrzeit (< 12 s) entfiel am 01.12.2026, aus demselben
+  // Grund wie beim ddev-Test oben: Unter Last mass sie den Prozessstart mit.
+  const where = projekt(t, 'mutagen')
+  const run = hook(where)
 
   assert.equal(run.status, 2, `exit ${run.status}\n${run.stderr}`)
   assert.match(run.stderr, /Mutagen-Sync vor dem Schritt ist gescheitert/)
+  assert.match(run.stderr, /ddev mutagen sync hat nach [\d.]+ s nicht geantwortet/)
   assert.match(run.stderr, /ddev mutagen reset/)
-  // Der Harness bricht den Hook nach 15 s ab.
-  assert.ok(seconds < 12, `Hook brauchte ${seconds} s`)
+  const pid = Number(readFileSync(where.pidFile, 'utf8'))
+  assert.ok(pid > 0, `PID ${pid}`)
+  assert.ok(!laeuft(pid), `Mutagen-Sync ${pid} läuft nach dem Hook weiter`)
 })
 
 test('post-edit: Worktree vor worktree-setup.sh — der Hook lässt still durch', (t) => {
