@@ -22,6 +22,8 @@ env:
 jobs:
   build:
     runs-on: ubuntu-latest
+    # Ein Build braucht wenige Minuten. Ein Hänger endet so rot statt erst nach 6 h.
+    timeout-minutes: 30
     # Ein neuerer Commit bricht den älteren Build ab. Jeder Commit hat sein eigenes Tag,
     # ein Überholen ändert darum kein Image eines anderen Commits.
     concurrency:

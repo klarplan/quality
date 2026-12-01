@@ -11,6 +11,8 @@ on:
 jobs:
   quality:
     runs-on: ubuntu-latest
+    # Ohne Frist läuft ein Hänger bis zur GitHub-Grenze von 6 h.
+    timeout-minutes: 30
     # Nur Lesen. `pull-requests: write` stand hier für die PR-Kommentare von
     # gitleaks-action — die Action ist raus, das Recht damit auch.
     permissions:

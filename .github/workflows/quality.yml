@@ -80,6 +80,8 @@ jobs:
     needs: pruefen
     if: always()
     runs-on: ubuntu-latest
+    # Der Job wertet nur das Matrix-Ergebnis aus und braucht Sekunden.
+    timeout-minutes: 5
     steps:
       - name: Ergebnis der Matrix
         env:
