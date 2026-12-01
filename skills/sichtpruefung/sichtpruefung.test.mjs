@@ -298,6 +298,26 @@ test('CLI: SIGTERM beendet Chrome, löscht das Profil und endet mit Exit 2', asy
   }
 })
 
+// Unter Last dauert der Chrome-Start länger. Ein SIGTERM in dieser Zeit
+// liess Chrome als Waise weiterlaufen. Die Waise schrieb das Profil neu.
+test('CLI: SIGTERM während des Chrome-Starts beendet Chrome und löscht das Profil', async () => {
+  const aus = await ordner('sichtpruefung-test-')
+  const vorher = await profile()
+  const skript = fileURLToPath(new URL('./sichtpruefung.mjs', import.meta.url))
+  const kind = spawn(process.execPath, [skript, fixture('ok.html'), '--aus', aus], {
+    stdio: 'ignore',
+  })
+  const ende = Date.now() + 10000
+  while ((await profile()).length === vorher.length && Date.now() < ende)
+    await new Promise((r) => setTimeout(r, 5))
+  kind.kill('SIGTERM')
+  const code = await new Promise((r) => kind.once('exit', (c) => r(c)))
+  assert.equal(code, 2)
+  await new Promise((r) => setTimeout(r, 500))
+  assert.equal(chromeProzesse(), 0)
+  assert.deepEqual(await profile(), vorher)
+})
+
 test('CLI: Aufruf über einen Symlink ergibt Exit 1 und schreibt befund.json', async () => {
   const basis = await ordner('sichtpruefung-link-')
   const link = path.join(basis, 'skill')

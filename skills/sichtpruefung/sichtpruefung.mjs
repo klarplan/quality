@@ -109,10 +109,13 @@ const warte = (ms) => new Promise((r) => setTimeout(r, ms))
 
 /**
  * Startet Chrome headless mit dem Profil und liefert den DevTools-Port.
+ * beiSpawn erhält den Prozess sofort nach dem Spawn. Ein Abbruch während des
+ * Starts kann Chrome so beenden. Sonst bleibt Chrome als Waise zurück.
  * @param {string} profil
+ * @param {(prozess: import('node:child_process').ChildProcess) => void} beiSpawn
  * @returns {Promise<{prozess: import('node:child_process').ChildProcess, port: number}>}
  */
-async function starteChrome(profil) {
+async function starteChrome(profil, beiSpawn) {
   const prozess = spawn(
     findeChrome(),
     [
@@ -129,6 +132,7 @@ async function starteChrome(profil) {
     // den Hauptprozess und schreiben weiter ins Profil. Nur die Gruppe trifft alle.
     { stdio: 'ignore', detached: true },
   )
+  beiSpawn(prozess)
   /** @type {Error | null} */
   let fehler = null
   prozess.once('error', (e) => (fehler = new Error(`Chrome startet nicht: ${e.message}`)))
@@ -354,8 +358,7 @@ export async function pruefe(opt) {
   }
   aufraeumer.add(notfall)
   try {
-    const chrome = await starteChrome(profil)
-    prozess = chrome.prozess
+    const chrome = await starteChrome(profil, (p) => (prozess = p))
     const antwort = await fetch(`http://127.0.0.1:${chrome.port}/json/new?about:blank`, {
       method: 'PUT',
       signal: AbortSignal.timeout(fristMs),
