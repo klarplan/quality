@@ -11,7 +11,15 @@
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -44,11 +52,16 @@ function projekt(t, haengt) {
   writeFileSync(join(dir, 'app.ts'), 'export const a = 1\n')
   mkdirSync(join(dir, '.ddev'))
   writeFileSync(join(dir, '.ddev', 'config.yaml'), 'name: demo\n')
+  // Vor dem Hängen schreibt das falsche ddev seine PID. exec behält sie,
+  // also ist es die PID von sleep. So prüft der Test, ob der Hook den
+  // hängenden Aufruf beendet hat.
+  const pidFile = join(bin, 'haengt.pid')
+  const haengen = `echo $$ > '${pidFile}'; exec sleep 60`
   writeFileSync(
     join(bin, 'ddev'),
     `#!/bin/sh
 case "$1" in
-  ${haengt}) exec sleep 60 ;;
+  ${haengt}) ${haengen} ;;
 esac
 case "$1" in
   describe)
@@ -56,7 +69,7 @@ case "$1" in
   exec)
     case "$*" in
       *" -- ls "*)
-        ${haengt === 'ls' ? 'exec sleep 60' : ':'}
+        ${haengt === 'ls' ? haengen : ':'}
         echo "/var/www/html/node_modules:"
         echo "oxlint"
         echo "prettier"
@@ -69,23 +82,35 @@ esac
 `,
   )
   chmodSync(join(bin, 'ddev'), 0o755)
-  return { dir, path: `${bin}:${process.env.PATH}` }
+  return { dir, path: `${bin}:${process.env.PATH}`, pidFile }
 }
 
 /**
- * Startet den Hook für app.ts und misst die Dauer.
+ * Startet den Hook für app.ts.
  *
  * @param {{ dir: string, path: string }} where
  */
 function hook({ dir, path }) {
-  const start = Date.now()
-  const run = spawnSync(process.execPath, [HOOK], {
+  return spawnSync(process.execPath, [HOOK], {
     input: JSON.stringify({ cwd: dir, tool_input: { file_path: join(dir, 'app.ts') } }),
     encoding: 'utf8',
     env: { ...process.env, PATH: path },
     timeout: 30_000,
   })
-  return { ...run, seconds: (Date.now() - start) / 1000 }
+}
+
+/**
+ * Läuft der Prozess mit dieser PID noch?
+ *
+ * @param {number} pid
+ */
+function laeuft(pid) {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    return /** @type {NodeJS.ErrnoException} */ (error).code !== 'ESRCH'
+  }
 }
 
 for (const haengt of /** @type {const} */ (['describe', 'ls'])) {
@@ -93,13 +118,23 @@ for (const haengt of /** @type {const} */ (['describe', 'ls'])) {
     // Review vom 16.11.2026: describe und ls hatten je 10 s. Der Hook liess
     // nach 8 s still durch. Ein Timeout ist auch kein gestopptes ddev und
     // kein fehlendes node_modules.
-    const run = hook(projekt(t, haengt))
+    //
+    // Lässt der Hook still durch, endet er mit Exit 0. Darum wird die
+    // Prüfung auf Exit 2 rot. Die Prüfung der Wanduhrzeit (< 8 s) entfiel
+    // am 01.12.2026: Unter Last mass sie den Prozessstart mit und war rot,
+    // obwohl der Hook korrekt meldete. Geprüft wird stattdessen, dass die
+    // ddev-Grenze des Hooks auslöst und den hängenden Aufruf beendet.
+    const where = projekt(t, haengt)
+    const run = hook(where)
 
     assert.equal(run.status, 2, `exit ${run.status}\n${run.stderr}`)
     assert.match(run.stderr, /ddev antwortet nicht/)
+    assert.match(run.stderr, /kam nach [\d.]+ s nicht zurück/)
     assert.doesNotMatch(run.stderr, /ddev start/)
     assert.doesNotMatch(run.stderr, /node_modules fehlt/)
-    assert.ok(run.seconds < 8, `Hook brauchte ${run.seconds} s`)
+    const pid = Number(readFileSync(where.pidFile, 'utf8'))
+    assert.ok(pid > 0, `PID ${pid}`)
+    assert.ok(!laeuft(pid), `ddev-Aufruf ${pid} läuft nach dem Hook weiter`)
   })
 }
 
