@@ -112,6 +112,17 @@ compose() {
   (cd "$STACK" && docker compose "$@")
 }
 
+# dienste_starten <dienst…> — startet die Dienste dieses Image mit dem neuen Digest.
+# Erster Aufruf, --no-recreate: startet gestoppte oder fehlende Abhängigkeiten aus
+# depends_on und wartet auf ihren Healthcheck. Einen bestehenden Container, etwa die DB,
+# erstellt er nie neu, auch wenn seine Konfiguration abweicht.
+# Zweiter Aufruf, --no-deps: erstellt nur die Dienste dieses Image neu.
+# Ohne beides erstellte ein Deploy die DB des ganzen Stack neu (connector-stack, 13.10.2026).
+dienste_starten() {
+  compose up -d --no-recreate "$@"
+  compose up -d --no-deps "$@"
+}
+
 # pull_mit_retry <ref> — drei Versuche. Ein einzelner Aussetzer der Registry
 # soll keinen Deploy kosten (adboard, 10.08.2026). Die Ausgabe zeigt nur der Fehlerfall.
 pull_mit_retry() {
@@ -543,7 +554,7 @@ umschalten_kern() {
   hook QUIESCE_CMD "$STACK"
   env_setzen "$digest"
   # shellcheck disable=SC2086 # dienste ist eine Liste von Namen.
-  compose up -d $dienste
+  dienste_starten $dienste
   log "Umschalten: $dienste laufen jetzt mit $digest, vorher ${alt:-nichts}"
   hook MIGRATE_CMD "$STACK" || die "MIGRATE_CMD fehlgeschlagen. Rollback: bin/deploy rollback $UMGEBUNG ${alt:-} --with-db"
   # shellcheck disable=SC2086
@@ -704,7 +715,7 @@ rollback_kern() {
   # shellcheck disable=SC2086 # dienste ist eine Liste von Namen.
   compose pull $dienste || die "docker compose pull mit $digest fehlgeschlagen. Liegt das Image noch in GHCR?"
   # shellcheck disable=SC2086
-  compose up -d $dienste
+  dienste_starten $dienste
   log "Rollback: $dienste laufen jetzt mit $digest ($id)"
   if [ "$with_db" = 1 ]; then
     gzip -dc "$dump" | hook DB_RESTORE_CMD "$STACK" || die "DB-Restore aus $dump fehlgeschlagen"

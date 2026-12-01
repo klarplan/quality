@@ -301,7 +301,7 @@ anstehende_migrationen() {
     return 0
   }
   local n
-  n="$(cd "$1" && bash -euo pipefail -c "$MIGRATIONS_CMD" | tail -n 1 | tr -dc '0-9')"
+  n="$(cd "$1" && hook_bash "$MIGRATIONS_CMD" | tail -n 1 | tr -dc '0-9')"
   echo "${n:-0}"
 }
 

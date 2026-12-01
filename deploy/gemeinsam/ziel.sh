@@ -22,6 +22,14 @@ die() {
 }
 
 # ---------- Hilfen ----------
+# hook_bash <befehl> — führt einen Befehl aus der Konfiguration in einer frischen bash aus.
+# --norc --noprofile: Unter sshd liest bash -c sonst ~/.bashrc und /etc/bash.bashrc.
+# Mit -u bricht dort Ubuntus Zeile `[ -z "$PS1" ] && return` (lightsail-box, 30.11.2026).
+# env -u BASH_ENV: bash liest BASH_ENV auch mit --norc.
+hook_bash() {
+  env -u BASH_ENV bash --norc --noprofile -euo pipefail -c "$1"
+}
+
 # hook <name> <verzeichnis> — führt den Befehl aus dem Schlüssel <name> im Verzeichnis aus.
 # Leer = nichts zu tun.
 # Der Befehl sieht DEPLOY_BASIS, DEPLOY_UMGEBUNG, DEPLOY_RELEASE und DEPLOY_REF.
@@ -31,7 +39,7 @@ hook() {
   # stderr: stdout gehört dem Befehl, beim Dump ist es der Inhalt des Backups.
   log "$name: $cmd" >&2
   (cd "$dir" && DEPLOY_BASIS="$BASIS" DEPLOY_UMGEBUNG="$UMGEBUNG" DEPLOY_RELEASE="${DEPLOY_RELEASE:-}" DEPLOY_REF="${DEPLOY_REF:-}" \
-    bash -euo pipefail -c "$cmd")
+    hook_bash "$cmd")
 }
 
 # id_gueltig <id> — Exit 0, wenn <id> die Form hat, die der Deploy selbst vergibt.
