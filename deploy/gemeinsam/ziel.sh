@@ -53,6 +53,26 @@ release_id_pruefen() {
     die "Release-ID '$1' hat nicht die Form JJJJMMTT-hhmmss-<sha7>"
 }
 
+# dump_inhaltsende <datei.gz> — letzte Inhaltszeile des Dumps nach stdout.
+# Übersprungen am Ende: Leerzeilen, die Zeile «--» und «\unrestrict <schlüssel>».
+# pg_dump ab 16.10 schreibt nach der Marke «--», eine Leerzeile, \unrestrict und
+# eine Leerzeile (Befund adboard 30.11.2026, pg_dump 16.14).
+dump_inhaltsende() {
+  gzip -dc "$1" | awk '
+    /^[[:space:]]*$/ || $0 == "--" || /^\\unrestrict / { next }
+    { z = $0 }
+    END { print z }
+  '
+}
+
+# dump_ende_pruefen <datei.gz> <ende> — Exit 0, wenn die letzte Inhaltszeile <ende> enthält.
+# <ende> ist fester Text, kein Muster.
+dump_ende_pruefen() {
+  local z
+  z="$(dump_inhaltsende "$1")" || return 1
+  [[ "$z" == *"$2"* ]]
+}
+
 # all_but_newest <keep> <name…> — alle ausser den <keep> neuesten (Namen beginnen
 # mit dem Zeitstempel). Ohne `head -n -N`, das nur GNU kennt.
 # Ein Name ohne gültige Release-ID sortiert nicht nach Zeit. Die Funktion zählt
