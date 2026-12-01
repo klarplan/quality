@@ -77,7 +77,9 @@ dump_schreiben() {
   local fifo="$2/.ende.fifo" rest="$2/.ende" tpid ok=1 zeile
   rm -f "$fifo" "$rest"
   mkfifo -m 600 "$fifo" || die "Named Pipe in $dir nicht angelegt"
-  tail -n 20 <"$fifo" >"$rest" &
+  # Die Pipe als Pfad, nicht auf stdin: tail aus uutils (Ubuntu ab 25.10) öffnet eine
+  # Named Pipe auf stdin ein zweites Mal. Hat tee da schon geschlossen, wartet tail ewig.
+  tail -n 20 -- "$fifo" >"$rest" &
   tpid=$!
   hook DB_DUMP_CMD "$quelle" | tee "$fifo" | gzip >"$dir/db.sql.gz" || ok=0
   # Öffnete tee die Pipe nie, wartet tail sonst ewig.
