@@ -5,6 +5,9 @@
 #
 # Zugelassen ist genau ein Fall: workflow_dispatch auf refs/heads/main aus
 # .github/workflows/deploy.yml eines Repos der Org standout-ch.
+# Der Rollback-Runner läuft als User deploy-rb (Label deploy-rollback).
+# Dort muss zusätzlich inputs.aktion im Event «rollback» sein.
+# Die Rolle kommt aus dem echten User, nicht aus einer Variable des Jobs.
 # Die Org ist im Free-Plan und hat keinen Branch-Schutz. Dieser Hook ist
 # darum der einzige Schutz davor, dass Code von einem Branch oder aus einem
 # anderen Workflow die Schlüssel der Deploy-Ziele liest.
@@ -12,9 +15,10 @@
 # Exit 1 allein reicht nicht. Der Job gilt dann als fehlgeschlagen, aber
 # Schritte mit always() laufen trotzdem. Belegt am 30.11.2026 in Run
 # 46415354569 (calcup): «Tamper-Check» lief nach abgewiesenem Hook.
-# Darum beendet der Hook bei jeder Abweisung alle Prozesse des Users deploy.
+# Darum beendet der Hook bei jeder Abweisung alle Prozesse seines Users.
 # Der Runner stirbt, bevor ein Schritt startet. systemd startet
 # runner-loop.sh danach mit einem frischen Runner neu.
+# Der andere Runner läuft unter dem anderen User und läuft weiter.
 #
 # Fehlt eine Variable, gilt der Lauf als abgewiesen.
 # Mit «source» geladen, führt das Skript nichts aus.
@@ -26,16 +30,22 @@ ORG="standout-ch"
 REF="refs/heads/main"
 WORKFLOW=".github/workflows/deploy.yml"
 
+# ich: User, unter dem der Runner läuft (deploy oder deploy-rb).
+ich() {
+  id -un
+}
+
 # runner_beenden: Beendet Runner.Listener, Runner.Worker und den Hook selbst.
+# Nur der eigene User. Der andere Runner läuft weiter.
 runner_beenden() {
-  pkill -KILL -u deploy
+  pkill -KILL -u "$(ich)"
 }
 
 abweisen() {
   echo "Deploy-Runner: Lauf abgewiesen. $1" >&2
   echo "Zugelassen ist nur workflow_dispatch auf ${REF} aus ${WORKFLOW} der Org ${ORG}." >&2
   # Ins Journal von deploy-runner.service, falls der Job-Log den Text verliert.
-  logger -t deploy-runner "Lauf abgewiesen: $1 (${GITHUB_REPOSITORY:-?} ${GITHUB_WORKFLOW_REF:-?})" 2>/dev/null || true
+  logger -t deploy-runner "Lauf abgewiesen ($(ich)): $1 (${GITHUB_REPOSITORY:-?} ${GITHUB_WORKFLOW_REF:-?})" 2>/dev/null || true
   runner_beenden
   exit 1
 }
@@ -52,6 +62,18 @@ main() {
   [[ $owner == "$ORG" ]] || abweisen "Owner: '${owner}'."
   [[ $repo == "${ORG}/"* ]] || abweisen "Repository: '${repo}'."
   [[ $workflow_ref == "${repo}/${WORKFLOW}@${REF}" ]] || abweisen "Workflow: '${workflow_ref}'."
+
+  local user aktion
+  user=$(ich)
+  case $user in
+    deploy) ;;
+    deploy-rb)
+      # Fehlt die Datei oder ist sie kein JSON, bleibt aktion leer.
+      aktion=$(jq -r '.inputs.aktion // empty' "${GITHUB_EVENT_PATH:-/nonexistent}" 2>/dev/null) || aktion=""
+      [[ $aktion == "rollback" ]] || abweisen "Rollback-Runner, Aktion: '${aktion}'. Zugelassen ist nur rollback."
+      ;;
+    *) abweisen "User: '${user}'." ;;
+  esac
 
   echo "Deploy-Runner: Lauf zugelassen (${workflow_ref})."
   exit 0

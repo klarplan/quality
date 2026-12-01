@@ -9,19 +9,25 @@
 #
 # Vorlage ist runner/provision.sh (CI-VM quality-runner), mit drei Unterschieden.
 # Die Regeln stehen in doc/deploy-standard.md (agent-desk), Abschnitt 5.
-#   - Der User deploy hat kein sudo und nicht die Gruppe docker.
+#   - Die User deploy und deploy-rb haben kein sudo und nicht die Gruppe docker.
 #     Auf dieser VM liegen die Schlüssel aller Deploy-Ziele.
 #   - Kein Docker, kein PHP: Builds laufen nicht hier, nur Deploys.
 #   - Der Runner ist ephemer und hängt an der Org standout-ch.
 #     runner-loop.sh registriert ihn vor jedem Job neu.
+#   - Ein zweiter Runner nimmt nur Rollbacks (Label deploy-rollback, User
+#     deploy-rb). Ein Rollback wartet so nicht hinter Deploys anderer Repos.
+#     Der eigene User schützt ihn: Eine Abweisung im Hook beendet nur die
+#     Prozesse des eigenen Users.
 #
 # Was danach vorhanden ist:
 #   - 2 GB Swap, vm.swappiness 10
-#   - User deploy ohne sudo
+#   - User deploy und deploy-rb ohne sudo
 #   - /opt/deploy-runner: Runner-Software, job-started.sh, runner-loop.sh,
-#     ziel-schluessel.sh, login-test.sh
+#     ziel-schluessel.sh, login-test.sh, rollback-schluessel.sh
 #   - /etc/deploy-runner (nur root): Platz für app.env und app.pem der GitHub App
-#   - systemd-Dienst deploy-runner (startet erst, wenn app.env und app.pem da sind)
+#   - systemd-Dienste deploy-runner und deploy-runner-rollback
+#     (starten erst, wenn app.env und app.pem da sind)
+#   - Schlüssel der Ziele auch bei deploy-rb, sobald deploy sie hat
 #   - SSH nur mit Key, Journal 500 MB, unattended-upgrades mit Neustart
 #
 # Die Tests dazu enthält lib/runner-deploy-provision.test.mjs.
@@ -40,7 +46,8 @@ if [[ $EUID -ne 0 ]]; then
   echo "Als root ausführen." >&2
   exit 1
 fi
-for f in job-started.sh runner-loop.sh deploy-runner.service ziel-schluessel.sh login-test.sh; do
+for f in job-started.sh runner-loop.sh deploy-runner.service deploy-runner-rollback.service \
+  ziel-schluessel.sh login-test.sh rollback-schluessel.sh; do
   [[ -f "$HIER/$f" ]] || { echo "$f fehlt neben provision.sh." >&2; exit 1; }
 done
 
@@ -63,9 +70,12 @@ export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 apt-get install -y -qq git curl jq rsync unzip ca-certificates openssh-client openssl
 
-echo "==> User deploy (ohne sudo)"
+echo "==> User deploy und deploy-rb (ohne sudo)"
 if ! id deploy >/dev/null 2>&1; then
   useradd --create-home --shell /bin/bash deploy
+fi
+if ! id deploy-rb >/dev/null 2>&1; then
+  useradd --create-home --shell /bin/bash deploy-rb
 fi
 
 echo "==> Runner-Software v${RUNNER_VERSION}"
@@ -95,15 +105,22 @@ install -o root -g root -m 0755 "$HIER/job-started.sh" "$BASE/job-started.sh"
 install -o root -g root -m 0755 "$HIER/runner-loop.sh" "$BASE/runner-loop.sh"
 install -o root -g root -m 0755 "$HIER/ziel-schluessel.sh" "$BASE/ziel-schluessel.sh"
 install -o root -g root -m 0755 "$HIER/login-test.sh" "$BASE/login-test.sh"
+install -o root -g root -m 0755 "$HIER/rollback-schluessel.sh" "$BASE/rollback-schluessel.sh"
 install -o root -g root -m 0644 "$HIER/deploy-runner.service" /etc/systemd/system/deploy-runner.service
+install -o root -g root -m 0644 "$HIER/deploy-runner-rollback.service" /etc/systemd/system/deploy-runner-rollback.service
 install -d -o root -g root -m 0700 /etc/deploy-runner
 systemctl daemon-reload
 systemctl enable deploy-runner >/dev/null
+systemctl enable deploy-runner-rollback >/dev/null
 if [[ -f /etc/deploy-runner/app.env && -f /etc/deploy-runner/app.pem ]]; then
   systemctl restart deploy-runner
+  systemctl restart deploy-runner-rollback
 else
-  echo "    app.env oder app.pem fehlt in /etc/deploy-runner. Der Dienst startet noch nicht."
+  echo "    app.env oder app.pem fehlt in /etc/deploy-runner. Die Dienste starten noch nicht."
 fi
+
+echo "==> Schlüssel der Ziele für deploy-rb"
+"$BASE/rollback-schluessel.sh"
 
 echo "==> Journal auf 500 MB begrenzt"
 install -d /etc/systemd/journald.conf.d
@@ -138,18 +155,22 @@ Unattended-Upgrade::Automatic-Reboot "true";
 Unattended-Upgrade::Automatic-Reboot-Time "03:00";
 EOF
 
-echo "==> Prüfung: deploy hat keine Rechte"
-gruppen=$(id -nG deploy)
-for g in sudo admin wheel docker; do
-  if [[ " $gruppen " == *" $g "* ]]; then
-    echo "deploy ist in der Gruppe $g. Abbruch." >&2
+echo "==> Prüfung: deploy und deploy-rb haben keine Rechte"
+for u in deploy deploy-rb; do
+  gruppen=$(id -nG "$u")
+  for g in sudo admin wheel docker; do
+    if [[ " $gruppen " == *" $g "* ]]; then
+      echo "$u ist in der Gruppe $g. Abbruch." >&2
+      exit 1
+    fi
+  done
+  if ! sudo -l -U "$u" 2>&1 | grep -q "not allowed"; then
+    echo "sudo -l -U $u meldet Rechte:" >&2
+    sudo -l -U "$u" >&2
     exit 1
   fi
 done
-if ! sudo -l -U deploy 2>&1 | grep -q "not allowed"; then
-  echo "sudo -l -U deploy meldet Rechte:" >&2
-  sudo -l -U deploy >&2
-  exit 1
-fi
 
-echo "Fertig. Nächste Schritte: app.env und app.pem nach /etc/deploy-runner, dann ziel-schluessel.sh als deploy."
+echo "Fertig. Nächste Schritte: app.env und app.pem nach /etc/deploy-runner."
+echo "Dann ziel-schluessel.sh als deploy und rollback-schluessel.sh als root."
+echo "Zum Schluss login-test.sh als deploy und als deploy-rb."

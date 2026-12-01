@@ -171,8 +171,9 @@ Bricht ein Rollback selbst ab, bleibt sein Ziel im offenen Zustand. Ein neuer `r
 ### Fremde Docker-Läufe
 
 Auf einer Box laufen oft mehrere Stacks. Parallele `docker pull` lösen dort einen containerd-Race aus.
-Die Sperre `.deploy/lock` gilt nur je Stack. Der Deploy-Runner nimmt genau einen Job gleichzeitig.
-Knopf-Läufe aller Repos laufen darum nacheinander. Cron, Handläufe und Skripte anderer Stacks sieht er nicht.
+Die Sperre `.deploy/lock` gilt nur je Stack. Der Deploy-Runner nimmt einen Deploy und einen Rollback gleichzeitig.
+Rollbacks laufen auf einem eigenen Runner (Label `deploy-rollback`). Ein Rollback kann darum parallel zu einem Deploy auf derselben Box laufen.
+Cron, Handläufe und Skripte anderer Stacks sieht der Runner nicht.
 Vor `artefakt`, `stage`, `umschalten` und `rollback` sucht die Box darum mit `pgrep` fremde Docker-Läufe.
 Es zählen `docker pull`, `docker build` sowie `docker compose pull`, `build`, `up` und `create`.
 `docker compose exec` (z. B. `pg_dump`), `logs` und `ps` zählen nicht.
