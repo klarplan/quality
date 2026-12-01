@@ -321,6 +321,7 @@ anfrage_warten() {
 main() {
   if [[ ${1:-} == "aufraeumen" ]]; then
     rolle_pruefen
+    logger -t deploy-runner "Aufräumen nach Dienst-Stopp (${RUNNER_USER})." || true
     reste_beenden "$RUNNER_USER" || true
     schluessel_entziehen "$RUNNER_USER"
     cache_zurueck "$RUNNER_USER" || true
