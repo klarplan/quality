@@ -17,6 +17,7 @@
 #   pruefung <id>      Release-Eintrag von stdin nach releases/<id>, auf die ID geprüft.
 #   verwerfen <id>     Release-Eintrag entfernen, der nie live ging.
 #   umschalten <id>    .env-Zeile tauschen, up -d, Health-Wait, Digest-Prüfung.
+#                      Exit 3: fremder Docker-Lauf, nichts umgeschaltet.
 #   vorher             ID des vorigen Release (leer, wenn es keines gibt).
 #   migrationen <id> <digest>  Zahl anstehender Migrationen (-1 = unbekannt).
 #   backup <id>        DB-Dump nach backups/<id>/db.sql.gz, auf Vollständigkeit geprüft.
@@ -71,6 +72,10 @@ umgebung_setzen() {
   HEALTH_TIMEOUT="${HEALTH_TIMEOUT:-120}"
   HEALTH_INTERVALL="${HEALTH_INTERVALL:-4}"
   PULL_PAUSE="${PULL_PAUSE:-10}"
+  DOCKER_WARTEN_MAX="${DOCKER_WARTEN_MAX:-600}"
+  DOCKER_WARTEN_INTERVALL="${DOCKER_WARTEN_INTERVALL:-5}"
+  [ "$DOCKER_WARTEN_MAX" -ge 0 ] 2>/dev/null || die "deploy.conf: DOCKER_WARTEN_MAX muss eine Zahl ab 0 sein"
+  [ "$DOCKER_WARTEN_INTERVALL" -ge 1 ] 2>/dev/null || die "deploy.conf: DOCKER_WARTEN_INTERVALL muss mindestens 1 sein"
   [ "$KEEP_RELEASES" -ge 2 ] 2>/dev/null || die "deploy.conf: KEEP_RELEASES muss mindestens 2 sein"
   STATE="$STACK/.deploy"
   IMG_STATE="$STATE/$NAME"
@@ -114,6 +119,94 @@ pull_mit_retry() {
     warn "Das sieht nach dem GHCR-Zugang der Box aus (docker login ghcr.io, read:packages)."
   fi
   return 1
+}
+
+# docker_fremd_lauf <befehlszeile> — Exit 0, wenn die Zeile ein Docker-Befehl ist,
+# der Images zieht, baut oder Container anlegt. Parallel dazu löst ein Pull auf der
+# Box einen containerd-Race aus (mcp-stack/RUNBOOK.md). exec, logs und ps zählen nicht.
+docker_fremd_lauf() {
+  local -a w
+  read -ra w <<<"$1"
+  local i=0 n="${#w[@]}" vor=""
+  # Der Befehl selbst oder hinter bash -c, sudo, exec, nohup, nice.
+  while [ "$i" -lt "$n" ]; do
+    case "${w[$i]##*/}" in
+      docker | docker-compose)
+        case "$vor" in "" | -c | sudo | exec | nohup | nice) break ;; esac
+        ;;
+    esac
+    vor="${w[$i]}"
+    i=$((i + 1))
+  done
+  [ "$i" -lt "$n" ] || return 1
+  local prog="${w[$i]##*/}" sub=""
+  i=$((i + 1))
+  if [ "$prog" = docker ]; then
+    # Globale Optionen von docker überspringen.
+    while [ "$i" -lt "$n" ]; do
+      case "${w[$i]}" in
+        -H | --host | -c | --context | --config | -l | --log-level) i=$((i + 2)) ;;
+        -*) i=$((i + 1)) ;;
+        *) break ;;
+      esac
+    done
+    sub="${w[$i]:-}"
+    i=$((i + 1))
+    case "$sub" in
+      pull | build | buildx) return 0 ;;
+      image) case "${w[$i]:-}" in pull | build) return 0 ;; esac; return 1 ;;
+      compose) ;;
+      *) return 1 ;;
+    esac
+  fi
+  # docker compose oder docker-compose: Optionen überspringen.
+  while [ "$i" -lt "$n" ]; do
+    case "${w[$i]}" in
+      -f | --file | -p | --project-name | --env-file | --profile | --project-directory | --ansi | --progress | --parallel) i=$((i + 2)) ;;
+      -*) i=$((i + 1)) ;;
+      *) break ;;
+    esac
+  done
+  case "${w[$i]:-}" in
+    pull | build | up | create) return 0 ;;
+  esac
+  return 1
+}
+
+# docker_fremde — Zeilen «<pid> <befehlszeile>» aller fremden Docker-Läufe auf der Box.
+docker_fremde() {
+  local pid zeile
+  pgrep -af docker 2>/dev/null | while read -r pid zeile; do
+    [ "$pid" != "$$" ] || continue
+    if docker_fremd_lauf "$zeile"; then printf '%s %s\n' "$pid" "$zeile"; fi
+  done
+}
+
+# docker_ruhig_warten — wartet, bis kein fremder Docker-Lauf mehr zieht oder startet.
+# Höchstens DOCKER_WARTEN_MAX Sekunden, 0 schaltet das Warten ab. Exit 1 nach Ablauf.
+# Die Meldungen gehen nach stderr: stdout von artefakt ist der Digest.
+docker_ruhig_warten() {
+  [ "$DOCKER_WARTEN_MAX" -gt 0 ] || return 0
+  if ! command -v pgrep >/dev/null 2>&1; then
+    warn "pgrep fehlt auf der Box. Kein Warten auf fremde Docker-Läufe."
+    return 0
+  fi
+  local ende=$((SECONDS + DOCKER_WARTEN_MAX)) fremde gemeldet=0
+  while :; do
+    fremde="$(docker_fremde)"
+    [ -n "$fremde" ] || return 0
+    if [ "$gemeldet" = 0 ]; then
+      log "warte auf fremden Docker-Lauf (höchstens $DOCKER_WARTEN_MAX s):" >&2
+      printf '%s\n' "$fremde" | sed 's/^/      /' >&2
+      gemeldet=1
+    fi
+    if [ "$SECONDS" -ge "$ende" ]; then
+      printf '    FEHLER: fremder Docker-Lauf seit %s s auf der Box. Nichts geändert. Läufe: %s\n' \
+        "$DOCKER_WARTEN_MAX" "$(printf '%s' "$fremde" | tr '\n' ';')" >&2
+      return 1
+    fi
+    sleep "$DOCKER_WARTEN_INTERVALL"
+  done
 }
 
 
@@ -301,6 +394,7 @@ cmd_preflight() {
 cmd_artefakt() {
   local sha="$1" ref json werte digest rev
   ref="$IMAGE:$sha"
+  docker_ruhig_warten || exit 1
   pull_mit_retry "$ref" ||
     die "Image $ref fehlt in GHCR oder ist nicht lesbar. Läuft der Build-Workflow für diesen Commit? Das Gate wartet nur auf ihn, wenn sein Job in deploy.required_checks steht."
   json="$(docker image inspect "$ref")" || die "docker image inspect $ref fehlgeschlagen"
@@ -365,6 +459,10 @@ cmd_stage() {
   dienste="$(cmd_dienste "$digest")"
   tmp="$(mktemp "$STACK/.env.stage.XXXXXX")"
   env_mit "$digest" "$tmp"
+  docker_ruhig_warten || {
+    rm -f "$tmp"
+    exit 1
+  }
   # shellcheck disable=SC2086 # dienste ist eine Liste von Namen.
   if ! compose --env-file "$tmp" pull $dienste; then
     rm -f "$tmp"
@@ -461,6 +559,8 @@ cmd_umschalten() {
   release_id_pruefen "$1"
   [ -f "$RELEASES/$1" ] || die "Release-Eintrag $1 fehlt"
   DEPLOY_RELEASE="$1"
+  # Code 3: Nichts ist umgeschaltet. Die Runner-Seite macht dann keinen Auto-Rollback.
+  docker_ruhig_warten || exit 3
   geschuetzt umschalten_kern "$1"
 }
 
@@ -602,6 +702,7 @@ cmd_rollback() {
     [ -n "$dump" ] || die "kein Dump nach Release $id in $BACKUPS"
   fi
   DEPLOY_RELEASE="$id"
+  docker_ruhig_warten || exit 1
   geschuetzt rollback_kern "$id" "$with_db" "$dump" "$auto" "$halb"
 }
 
