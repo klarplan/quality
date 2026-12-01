@@ -34,8 +34,8 @@ Exit-Code 0 heisst Erfolg, 1 heisst Fehler, 2 heisst falscher Aufruf.
 3. **Build:** `git archive` des geprüften Commits in ein Temp-Verzeichnis, dann `BUILD_LOKAL`. Der Arbeitsbaum geht nie mit. Dazu kommt das `RELEASE`-Manifest. Mit `QUELLE` exportiert der Build nur diesen Unterordner. Er ist dann die Wurzel des Release.
 4. **Backup:** `DB_DUMP_CMD` schreibt nach `backups/<id>/db.sql.gz`. Scheitert der Dump oder fehlt `DB_DUMP_ENDE` in der letzten Inhaltszeile, bricht der Deploy ab. Die Prüfung liest die letzten Zeilen beim Schreiben mit und entpackt den Dump nicht ein zweites Mal. Mit `BACKUP_NUR_BEI_MIGRATION=1` läuft die Stufe erst nach der Prüfung, siehe «Backup nur vor einer Migration».
 5. **Stage:** rsync mit `--link-dest` auf die laufende Instanz nach `releases/<id>/`. Danach `SHARED_PATHS`, `COPY_PATHS` und `BUILD_ZIEL`.
-6. **Prüfung:** `RELEASE` passt zur ID, `VERIFY_CMD` ist grün, `MIGRATIONS_CMD` zeigt anstehende Migrationen.
-7. **Umschalten:** `QUIESCE_CMD`, Wartungsmodus nur bei anstehender Migration, Tausch, `MIGRATE_CMD`, `CACHE_CMD`, Wartung aus, `RESUME_CMD`. Danach räumt der Lauf alte Releases nach `KEEP_RELEASES` auf.
+6. **Prüfung:** `RELEASE` passt zur ID, `VERIFY_CMD` ist grün, `MIGRATIONS_CMD` zeigt anstehende Migrationen. Ist `MIGRATIONS_CMD` rot oder fehlt die Zahl, bricht der Deploy ab.
+7. **Umschalten:** `MIGRATIONS_CMD` zählt nochmals, rot bricht vor `QUIESCE_CMD` ab. Dann `QUIESCE_CMD`, Wartungsmodus nur bei anstehender Migration, Tausch, `MIGRATE_CMD`, `CACHE_CMD`, Wartung aus, `RESUME_CMD`. Danach räumt der Lauf alte Releases nach `KEEP_RELEASES` auf.
 8. **Smoke-Test:** `SMOKE_CHECKS` gegen die URL der Umgebung. Bei Rot schaltet der Lauf auf das vorige Release zurück und endet mit Exit 1. Die Migration bleibt. Die Meldung sagt das, wenn `MIGRATE_CMD` gesetzt ist. Danach zeigt «voriges Release» wieder auf den Stand vor dem roten Deploy.
 9. **Protokoll:** Das `RELEASE`-Manifest liegt im Release. Jeder Prod-Deploy setzt den Git-Tag `deploy/production/<id>` und pusht ihn.
 
@@ -120,11 +120,11 @@ Pflicht sind `<UMGEBUNG>_ZIEL`, `<UMGEBUNG>_BASIS` und `<UMGEBUNG>_URL` für die
 | `DB_DUMP_ENDE`                              | `Dump completed` | Text, den die letzte Inhaltszeile des Dumps enthalten muss. Leerzeilen, `--` und `\unrestrict …` am Ende zählen nicht. `mysqldump` schreibt `-- Dump completed on …`.                                                                                       |
 | `DB_RESTORE_CMD`                            | leer             | Liest den Dump von stdin. Nötig für `rollback --with-db`.                                                                                                                                                                                                   |
 | `VERIFY_CMD`                                | leer             | Prüft den Stage, z. B. ob die App bootet. Rot bricht ab, die laufende Instanz bleibt.                                                                                                                                                                       |
-| `MIGRATIONS_CMD`                            | leer             | Gibt in der letzten Zeile die Zahl anstehender Migrationen aus. Grösser 0 schaltet den Wartungsmodus ein.                                                                                                                                                   |
+| `MIGRATIONS_CMD`                            | leer             | Gibt in der letzten Zeile die Zahl anstehender Migrationen aus. Grösser 0 schaltet den Wartungsmodus ein. Rot oder ohne Zahl bricht den Deploy vor dem Tausch ab.                                                                                           |
 | `BACKUP_NUR_BEI_MIGRATION`                  | leer             | `1`: Backup erst nach der Prüfung und nur bei anstehender Migration. Braucht `MIGRATIONS_CMD`. Siehe «Backup nur vor einer Migration».                                                                                                                      |
 | `MIGRATE_CMD`                               | leer             | Migration in der neuen Instanz nach dem Tausch. Rot lässt den Wartungsmodus an und endet mit Exit 1.                                                                                                                                                        |
 | `CACHE_CMD`                                 | leer             | Cache leeren und aufbauen nach der Migration.                                                                                                                                                                                                               |
-| `MAINTENANCE_ON_CMD`, `MAINTENANCE_OFF_CMD` | leer             | Wartungsmodus an und aus. Läuft nur bei anstehender Migration.                                                                                                                                                                                              |
+| `MAINTENANCE_ON_CMD`, `MAINTENANCE_OFF_CMD` | leer             | Wartungsmodus an und aus. Läuft bei anstehender Migration und bei `rollback --with-db`. Siehe «Wartungsmodus».                                                                                                                                              |
 | `QUIESCE_CMD`, `RESUME_CMD`                 | leer             | Crons und Worker anhalten und wieder starten. Läuft bei Deploy und Rollback.                                                                                                                                                                                |
 | `SMOKE_CHECKS`                              | leer             | `"METHODE PFAD CODE"`, getrennt durch `\|`, z. B. `"GET / 200\|GET /login 200"`. Leer heisst: kein Smoke-Test, nur eine Warnung.                                                                                                                            |
 
@@ -133,6 +133,18 @@ Alle Befehle (`*_CMD`, `BUILD_ZIEL`) laufen mit `bash -euo pipefail`. Die bash l
 Braucht ein Befehl etwas daraus, setzt er es selbst.
 Auf dem Ziel sehen sie die Variablen `DEPLOY_BASIS`, `DEPLOY_UMGEBUNG` und `DEPLOY_RELEASE`.
 `*_CMD` ausser `VERIFY_CMD` und `MIGRATIONS_CMD` laufen in der laufenden Instanz. `DB_DUMP_CMD` läuft dort auch, beim ersten Deploy in `<BASIS>`.
+
+### Wartungsmodus
+
+Deploy und `rollback --with-db` schalten den Wartungsmodus gleich:
+
+- `MAINTENANCE_ON_CMD` läuft vor dem Tausch in der alten Instanz. `DEPLOY_RELEASE` nennt das Ziel: beim Deploy das neue Release, beim Rollback das Release, auf das er zurückgeht.
+- `MAINTENANCE_OFF_CMD` läuft nach dem Tausch in der Ziel-Instanz, nach `MIGRATE_CMD` bzw. nach dem Restore und nach `CACHE_CMD`.
+- Liegt der Marker in der Instanz, muss `MAINTENANCE_ON_CMD` ihn darum auch in `$DEPLOY_BASIS/releases/$DEPLOY_RELEASE` anlegen. Vor dem Tausch liegt das Ziel dort, bei `mv` und bei `symlink`.
+- Ein roter `MAINTENANCE_ON_CMD` bricht vor dem Tausch ab. `RESUME_CMD` läuft, kein Zustand bleibt offen.
+- Ein roter `MIGRATE_CMD` oder ein roter Restore lässt den Wartungsmodus an. `MAINTENANCE_OFF_CMD` läuft dann nicht.
+- `MAINTENANCE_OFF_CMD` läuft nur in der Ziel-Instanz. Ein Marker in der alten Instanz bleibt dort liegen. Ein späterer Rollback auf diese Instanz zeigt sonst die Wartungsseite. Entferne den Marker darum in allen Releases, in `MAINTENANCE_OFF_CMD` oder in `RESUME_CMD`.
+- Ein Rollback ohne `--with-db` schaltet keinen Wartungsmodus.
 
 ## Umgebungsvariablen
 
@@ -189,6 +201,8 @@ bin/deploy rollback production <release-id> --with-db
 Der Code-Rollback ist der Normalfall. Eine Migration muss darum mit dem Code des Vorstands verträglich sein.
 `--with-db` warnt vorher und spielt den jüngsten Dump ein, der entstand, während `<release-id>` lief. Das ist der Stand direkt vor dem Deploy, der `<release-id>` abgelöst hat.
 Fehlt dieser Dump, nennt die Meldung den häufigsten Grund: Der Deploy danach hatte keine anstehende Migration und zog kein Backup.
+Mit `--with-db` läuft der Rollback so: `QUIESCE_CMD`, `MAINTENANCE_ON_CMD`, Tausch, `DB_RESTORE_CMD`, `CACHE_CMD`, `MAINTENANCE_OFF_CMD`, `RESUME_CMD`.
+Während des Restore beantwortet so kein Code Anfragen auf einer halb eingespielten DB. Ohne `MAINTENANCE_ON_CMD` fehlt dieser Schutz.
 Ohne ID nimmt `rollback` das vorige Release. Nach einem Abbruch im Umschalten nimmt es das alte Release aus `.deploy/umschalten`.
 Die Release-ID muss die Form `JJJJMMTT-hhmmss-<sha7>` haben. Ein Release ohne passendes `RELEASE`-Manifest ist kein Ziel für den Rollback.
 `status` zeigt die Release-IDs.
@@ -204,13 +218,14 @@ Scheitert ein Lauf vor dem Umschalten, entfernt er seinen Stage aus `releases/`.
 Das Umschalten läuft auf dem Ziel in einem Prozess, der ein Ende der SSH-Verbindung übersteht (Neustart des Runners um 03:00).
 Vor dem Tausch schreibt er `.deploy/umschalten`, danach löscht er die Datei.
 
-| Abbruch in                                     | Zustand                                                      | Was tun                                                                                |
-| ---------------------------------------------- | ------------------------------------------------------------ | -------------------------------------------------------------------------------------- |
-| Preflight, Gate, Build, Backup, Stage, Prüfung | laufende Instanz unverändert, evtl. ein Stage in `releases/` | Ursache beheben, neu deployen. Alte Stages räumt `KEEP_RELEASES` weg.                  |
-| zwischen den zwei `mv` (Profil `mv`)           | `LIVE` fehlt                                                 | Der nächste Lauf (auch `status`) stellt das alte Release wieder her.                   |
-| Migration oder Cache                           | neue Instanz läuft, Wartungsmodus evtl. an, Zustand offen    | `bin/deploy rollback <umgebung> <alte-id>`, nach Migration mit `--with-db`.            |
-| Smoke-Test rot                                 | Auto-Rollback auf das vorige Release, Exit 1                 | Ursache beheben. Beim ersten Deploy gibt es kein voriges Release.                      |
-| Sperre liegt                                   | zweiter Lauf bricht ab                                       | warten, bis der erste Lauf endet. Lief er sicher nicht mehr: `DEPLOY_SPERRE_BRECHEN=1` |
+| Abbruch in                                     | Zustand                                                             | Was tun                                                                                                                                                  |
+| ---------------------------------------------- | ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Preflight, Gate, Build, Backup, Stage, Prüfung | laufende Instanz unverändert, evtl. ein Stage in `releases/`        | Ursache beheben, neu deployen. Alte Stages räumt `KEEP_RELEASES` weg.                                                                                    |
+| zwischen den zwei `mv` (Profil `mv`)           | `LIVE` fehlt                                                        | Der nächste Lauf (auch `status`) stellt das alte Release wieder her.                                                                                     |
+| Migration oder Cache                           | neue Instanz läuft, Wartungsmodus evtl. an, Zustand offen           | `bin/deploy rollback <umgebung> <alte-id>`, nach Migration mit `--with-db`.                                                                              |
+| Restore bei `rollback --with-db`               | Ziel-Instanz läuft, Wartungsmodus an (falls gesetzt), Zustand offen | Dump aus der Meldung von Hand einspielen, Wartung von Hand aus, Zustand freigeben. Ein zweiter Rollback auf dasselbe Release geht nicht: Es läuft schon. |
+| Smoke-Test rot                                 | Auto-Rollback auf das vorige Release, Exit 1                        | Ursache beheben. Beim ersten Deploy gibt es kein voriges Release.                                                                                        |
+| Sperre liegt                                   | zweiter Lauf bricht ab                                              | warten, bis der erste Lauf endet. Lief er sicher nicht mehr: `DEPLOY_SPERRE_BRECHEN=1`                                                                   |
 
 Ein offener Zustand blockiert den nächsten `deploy`.
 Der Ausweg ist `rollback` oder nach der Prüfung `DEPLOY_ZUSTAND_FREIGEBEN=1`.

@@ -299,47 +299,62 @@ cmd_stage() {
   ok "Stage $id steht"
 }
 
-# anstehende_migrationen <verzeichnis> — Zahl aus MIGRATIONS_CMD, sonst 0.
+# anstehende_migrationen <verzeichnis> — Zahl aus MIGRATIONS_CMD, ohne den Schlüssel 0.
+# Ist der Befehl rot oder fehlt die Zahl in der letzten Zeile, endet die Funktion mit Exit 1.
+# Sie läuft in $(…). Dort greift set -e nicht. Jeder Aufruf prüft darum den Exit-Code.
 anstehende_migrationen() {
-  [ -n "${MIGRATIONS_CMD:-}" ] || {
+  if [ -z "${MIGRATIONS_CMD:-}" ]; then
     echo 0
     return 0
-  }
-  local n
-  n="$(cd "$1" && hook_bash "$MIGRATIONS_CMD" | tail -n 1 | tr -dc '0-9')"
-  echo "${n:-0}"
-}
-
-# migrationen_zaehlen <verzeichnis> — Zahl aus MIGRATIONS_CMD, streng geprüft.
-# Ein Fehler oder eine Ausgabe ohne Zahl bricht ab. Davon hängt ab, ob ein Backup entsteht.
-migrationen_zaehlen() {
-  local zahl
-  zahl="$(hook MIGRATIONS_CMD "$1" | tail -n 1 | tr -d '[:space:]')" ||
-    die "MIGRATIONS_CMD fehlgeschlagen. Die laufende Instanz ist unverändert."
-  [[ "$zahl" =~ ^[0-9]+$ ]] || die "MIGRATIONS_CMD gibt keine Zahl aus, sondern '$zahl'"
-  printf '%s\n' "$zahl"
+  fi
+  local ausgabe zahl
+  if ! ausgabe="$(hook MIGRATIONS_CMD "$1")"; then
+    printf '    FEHLER: MIGRATIONS_CMD rot im Release %s\n' "${1##*/}" >&2
+    return 1
+  fi
+  zahl="$(printf '%s\n' "$ausgabe" | tail -n 1 | tr -d '[:space:]')"
+  if ! [[ "$zahl" =~ ^[0-9]+$ ]]; then
+    printf "    FEHLER: MIGRATIONS_CMD gibt in der letzten Zeile keine Zahl aus, sondern '%s'\n" "$zahl" >&2
+    return 1
+  fi
+  echo "$zahl"
 }
 
 cmd_verify() {
-  local id="$1" st="$RELEASES/$1"
+  local id="$1" st="$RELEASES/$1" migrationen
   [ -d "$st" ] || die "Stage $st fehlt"
+  DEPLOY_RELEASE="$id"
   [ "$(release_von "$st")" = "$id" ] || die "RELEASE-Manifest im Stage fehlt oder passt nicht zu $id"
   hook VERIFY_CMD "$st" || die "VERIFY_CMD rot im Stage $id. Die laufende Instanz ist unverändert."
-  log "anstehende Migrationen: $(anstehende_migrationen "$st")"
+  migrationen="$(anstehende_migrationen "$st")" ||
+    die "MIGRATIONS_CMD rot oder ohne Zahl. Die laufende Instanz ist unverändert."
+  log "anstehende Migrationen: $migrationen"
   ok "Prüfung $id OK"
 }
 
+# wartung_an — MAINTENANCE_ON_CMD in der laufenden Instanz, vor dem Tausch.
+# Rot: RESUME_CMD gibt die Worker aus QUIESCE_CMD wieder frei. Der Zustand fällt weg,
+# denn es gab keinen Tausch. Danach Abbruch.
+wartung_an() {
+  hook MAINTENANCE_ON_CMD "$LIVE" && return 0
+  hook RESUME_CMD "$LIVE" || warn "RESUME_CMD fehlgeschlagen"
+  rm -f "$STATE/umschalten"
+  die "MAINTENANCE_ON_CMD fehlgeschlagen. Kein Tausch, die laufende Instanz ist unverändert."
+}
+
 # umschalten_kern <id> — läuft in einer Subshell mit Ausgabe in die Logdatei.
+# Die Zahl der Migrationen kommt vor QUIESCE_CMD: Ein Abbruch lässt die Worker laufen.
 umschalten_kern() {
   local id="$1" alt migrationen wartung=0
+  migrationen="$(anstehende_migrationen "$RELEASES/$id")" ||
+    die "MIGRATIONS_CMD rot oder ohne Zahl. Die laufende Instanz ist unverändert."
   alt="$(laufend)"
   if [ -e "$LIVE" ] && [ -z "$alt" ]; then alt="$(date -u +%Y%m%d-%H%M%S)-vorher"; fi
   printf 'neu=%s\nalt=%s\n' "$id" "$alt" >"$STATE/umschalten"
 
   if [ -e "$LIVE" ]; then hook QUIESCE_CMD "$LIVE"; fi
-  migrationen="$(anstehende_migrationen "$RELEASES/$id")"
   if [ "$migrationen" -gt 0 ] && [ -n "${MAINTENANCE_ON_CMD:-}" ] && [ -e "$LIVE" ]; then
-    hook MAINTENANCE_ON_CMD "$LIVE"
+    wartung_an
     wartung=1
   fi
   tauschen "$id" "$alt"
@@ -370,7 +385,8 @@ cmd_backup() {
   fi
   if [ "${2:-}" = --nur-bei-migration ]; then
     DEPLOY_RELEASE="$id"
-    zahl="$(migrationen_zaehlen "$RELEASES/$id")"
+    zahl="$(anstehende_migrationen "$RELEASES/$id")" ||
+      die "MIGRATIONS_CMD rot oder ohne Zahl. Die laufende Instanz ist unverändert."
     if [ "$zahl" = 0 ]; then
       log "keine anstehende Migration, kein Backup (BACKUP_NUR_BEI_MIGRATION)"
       return 0
@@ -415,19 +431,31 @@ dump_fuer() {
   printf '%s' "$treffer"
 }
 
+# rollback_kern <id> <with_db> <dump> <auto> — läuft wie umschalten_kern in einer Subshell.
+# Mit --with-db schaltet der Rollback den Wartungsmodus wie ein Deploy mit Migration:
+# MAINTENANCE_ON_CMD vor dem Tausch in der alten Instanz, MAINTENANCE_OFF_CMD nach dem
+# Restore in der Ziel-Instanz. Während des Restore beantwortet so kein Code die Anfragen.
 rollback_kern() {
-  local id="$1" with_db="$2" dump="$3" auto="$4" aktuell
+  local id="$1" with_db="$2" dump="$3" auto="$4" aktuell wartung=0
   aktuell="$(laufend)"
   if [ -e "$LIVE" ] && [ -z "$aktuell" ]; then aktuell="$(date -u +%Y%m%d-%H%M%S)-vorher"; fi
   printf 'neu=%s\nalt=%s\n' "$id" "$aktuell" >"$STATE/umschalten"
   if [ -e "$LIVE" ]; then hook QUIESCE_CMD "$LIVE"; fi
+  if [ "$with_db" = 1 ] && [ -n "${MAINTENANCE_ON_CMD:-}" ] && [ -e "$LIVE" ]; then
+    wartung_an
+    wartung=1
+  fi
   tauschen "$id" "$aktuell"
   log "Rollback: läuft jetzt $id, vorher ${aktuell:-nichts}"
   if [ "$with_db" = 1 ]; then
-    gzip -dc "$dump" | hook DB_RESTORE_CMD "$LIVE" || die "DB-Restore aus $dump fehlgeschlagen"
+    if ! gzip -dc "$dump" | hook DB_RESTORE_CMD "$LIVE"; then
+      if [ "$wartung" = 1 ]; then die "DB-Restore aus $dump fehlgeschlagen. Wartungsmodus bleibt an."; fi
+      die "DB-Restore aus $dump fehlgeschlagen"
+    fi
     log "DB aus $dump eingespielt"
   fi
   hook CACHE_CMD "$LIVE" || warn "CACHE_CMD fehlgeschlagen"
+  if [ "$wartung" = 1 ]; then hook MAINTENANCE_OFF_CMD "$LIVE" || warn "MAINTENANCE_OFF_CMD fehlgeschlagen"; fi
   hook RESUME_CMD "$LIVE" || warn "RESUME_CMD fehlgeschlagen"
   if [ "$auto" = 1 ]; then
     # Das rote Release ist kein sinnvolles Ziel für den nächsten Rollback.

@@ -110,6 +110,9 @@ main() {
   tar -xzf "$BASE/runner.tar.gz" -C "$RUN_DIR"
   runner_env "$BASE/job-started.sh" >"$RUN_DIR/.env"
   chown -R "${RUNNER_USER}:${RUNNER_USER}" "$RUN_DIR"
+  # tar setzt den Modus von RUN_DIR aus dem Eintrag ./ des Tarballs auf 0755.
+  # Ohne 0700 liest der andere Runner-User .credentials und .credentials_rsaparams.
+  chmod 0700 "$RUN_DIR"
 
   echo "Runner ${name} wartet auf einen Job."
   cd "$RUN_DIR"
