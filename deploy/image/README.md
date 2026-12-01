@@ -53,7 +53,7 @@ Reicht es klar nicht, folgt Weg C mit einem grösseren `deploy-runner` (CPX22). 
 4. **Stage:** `docker compose pull` der Dienste mit dem neuen Digest in einer Kopie der `.env`. Die laufenden Container bleiben.
 5. **Backup:** `MIGRATIONS_CMD` zählt anstehende Migrationen mit dem neuen Image. Ist die Zahl grösser 0 oder unbekannt, schreibt `DB_DUMP_CMD` nach `backups/<id>/db.sql.gz`. Fehlt `DB_DUMP_ENDE` in der letzten Zeile, bricht der Deploy vor dem Start ab.
 6. **Prüfung:** Der Release-Eintrag `releases/<id>` entsteht. Er hält Commit, Image, Digest, Zeit, Auslöser und Gate.
-7. **Umschalten:** `QUIESCE_CMD`, Zeile `DIGEST_VAR` in `<STACK>/.env` atomar tauschen, `docker compose up -d` der Dienste, `MIGRATE_CMD`, Health-Wait, Digest-Prüfung je Container, `RESUME_CMD`, `NACH_UP_CMD`.
+7. **Umschalten:** `QUIESCE_CMD`, Zeile `DIGEST_VAR` in `<STACK>/.env` atomar tauschen, `docker compose up -d --no-recreate` (startet fehlende Abhängigkeiten, erstellt keine neu), `docker compose up -d --no-deps` der Dienste, `MIGRATE_CMD`, Health-Wait, Digest-Prüfung je Container, `RESUME_CMD`, `NACH_UP_CMD`.
 8. **Smoke-Test:** `SMOKE_CHECKS` gegen die URL der Umgebung. Rot im Smoke-Test oder im Umschalten startet den vorigen Digest wieder und endet mit Exit 1.
 9. **Protokoll:** `aktuell` und `vorher` zeigen auf Release-IDs. Jeder Prod-Deploy setzt den Git-Tag `deploy/production/<id>` und pusht ihn. Mit `DEPLOY_CONF` heisst er `deploy/production/<name>/<id>`.
 
@@ -118,7 +118,8 @@ Pflicht sind `PROFIL`, `IMAGE`, `DIGEST_VAR` und `<UMGEBUNG>_ZIEL`, `<UMGEBUNG>_
 | `NACH_UP_CMD`                       | leer             | Läuft nach dem Health-Wait, z. B. ein Nachzieh-Sync. Ein Fehler ist nur eine Warnung.                                                                      |
 | `SMOKE_CHECKS`                      | leer             | `"METHODE PFAD CODE"`, getrennt durch `\|`, z. B. `"GET / 200\|GET /up 200"`. Leer heisst: kein Smoke-Test, nur eine Warnung.                              |
 
-Alle Befehle laufen auf der Box im Stack-Ordner mit `bash -euo pipefail`.
+Alle Befehle laufen auf der Box im Stack-Ordner mit `bash -euo pipefail`. Die bash liest keine Startdateien: weder `~/.bashrc` noch `/etc/bash.bashrc` noch `BASH_ENV`.
+Braucht ein Befehl etwas daraus, setzt er es selbst.
 Sie sehen `DEPLOY_BASIS` (gleich dem Stack-Ordner), `DEPLOY_UMGEBUNG`, `DEPLOY_RELEASE` und `DEPLOY_REF` (`<IMAGE>@<digest>` des Image, das gerade startet).
 
 ## Umgebungsvariablen

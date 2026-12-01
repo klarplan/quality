@@ -113,7 +113,8 @@ Pflicht sind `<UMGEBUNG>_ZIEL`, `<UMGEBUNG>_BASIS` und `<UMGEBUNG>_URL` für die
 | `SMOKE_CHECKS`                              | leer             | `"METHODE PFAD CODE"`, getrennt durch `\|`, z. B. `"GET / 200\|GET /login 200"`. Leer heisst: kein Smoke-Test, nur eine Warnung.                                                                                                                            |
 
 Mit `QUELLE` bleibt `deploy.conf` in der Repo-Wurzel. `export-ignore` wirkt dann nur aus einer `.gitattributes` im Unterordner, nicht aus der in der Repo-Wurzel.
-Alle Befehle (`*_CMD`, `BUILD_ZIEL`) laufen mit `bash -euo pipefail`.
+Alle Befehle (`*_CMD`, `BUILD_ZIEL`) laufen mit `bash -euo pipefail`. Die bash liest keine Startdateien: weder `~/.bashrc` noch `/etc/bash.bashrc` noch `BASH_ENV`.
+Braucht ein Befehl etwas daraus, setzt er es selbst.
 Auf dem Ziel sehen sie die Variablen `DEPLOY_BASIS`, `DEPLOY_UMGEBUNG` und `DEPLOY_RELEASE`.
 `*_CMD` ausser `VERIFY_CMD` und `MIGRATIONS_CMD` laufen in der laufenden Instanz. `DB_DUMP_CMD` läuft dort auch, beim ersten Deploy in `<BASIS>`.
 
