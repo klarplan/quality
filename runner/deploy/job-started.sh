@@ -34,8 +34,10 @@ set -uo pipefail
 ORG="standout-ch"
 REF="refs/heads/main"
 WORKFLOW=".github/workflows/deploy.yml"
-LAUF_DIR=${LAUF_DIR:-/run/deploy-runner}
-WARTEN=${WARTEN:-30}
+# Fest, nicht aus der Umgebung: Der Schutz hängt so nicht davon ab, welche
+# Variablen der Runner dem Hook mitgibt.
+LAUF_DIR=/run/deploy-runner
+WARTEN=30
 
 # ich: User, unter dem der Runner läuft (deploy oder deploy-rb).
 ich() {
