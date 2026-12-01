@@ -38,10 +38,10 @@ Quellen: die Checkouts unter `~/projects`, `origin/main` der Repos, GitHub-Läuf
 - Die DB-Sorte von mautic-schaefershop ist offen.
 - Die Backup-Dauern stammen aus einzelnen Läufen auf Production.
 
-## Vorgeschlagene Folgetasks
+## Folgetasks
 
-Anlegen erst nach Renés OK. Jedes Repo setzt den Schlüssel in seinem eigenen Task.
+Jedes Repo setzt den Schlüssel in seinem eigenen Task. Stand 01.12.2026, mit Renés OK:
 
-1. **mautic_birlingo:** `BACKUP_NUR_BEI_MIGRATION=1` setzen, sobald `MIGRATIONS_CMD` auf `migrationen.sh zahl` umgestellt ist. Grund: Nur hier spart der Schlüssel Minuten, nämlich rund 400 bis 500 s je Deploy ohne Migration. Am besten im laufenden Task «Migrationen über den Deploy-Knopf» oder direkt danach.
-2. **calcup:** `MIGRATIONS_CMD` so härten, dass ein Fehler abbricht und nicht 0 meldet. Grund: Das ist auch ohne Schlüssel richtig, weil die Zahl den Wartungsmodus steuert. Den Schlüssel danach optional setzen.
+1. **mautic_birlingo:** Board-Task `deploy-backup-nur-bei-migration-einschal-20261201-075957` (bestand schon, um die Ergebnisse dieses Tasks ergänzt). Er setzt `BACKUP_NUR_BEI_MIGRATION=1` nach dem quality-Release. Grund: Nur hier spart der Schlüssel Minuten, nämlich rund 400 bis 500 s je Deploy ohne Migration.
+2. **calcup:** Board-Task `deploy-migrations-cmd-meldet-bei-fehler--20261201-083818`. Er härtet `MIGRATIONS_CMD`, ohne den Schlüssel zu setzen. Grund: Die Zahl steuert schon heute den Wartungsmodus.
 3. **standout.ch, birlingo.de, mautic.standout.ch:** kein eigener Task vorgeschlagen. Grund: Das Backup dauert 1 bis 3 s. Der Schlüssel brächte fast nichts und hebt die Absicherung gegen eine falsche Zahl auf.
