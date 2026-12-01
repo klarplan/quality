@@ -1,15 +1,14 @@
 #!/usr/bin/env bash
 #
-# Login-Test je Deploy-Ziel. Auf dem Deploy-Runner für beide User ausführen:
+# Login-Test je Deploy-Ziel. Auf dem Deploy-Runner als root ausführen:
 #
-#   sudo -u deploy -H bash login-test.sh [ziele.conf]
-#   sudo -u deploy-rb -H bash login-test.sh [ziele.conf]
+#   bash /opt/deploy-runner/login-test.sh [ziele.conf]
 #
-# deploy-rb ist der User des Rollback-Runners. Seine Schlüssel kopiert
-# rollback-schluessel.sh. ziele.conf muss für beide User lesbar sein.
+# Die Runner-User deploy und deploy-rb haben ausserhalb eines Jobs keinen
+# Schlüssel. Der Test nutzt darum die Schlüssel in ZIELE_DIR, Vorgabe
+# /etc/deploy-runner/ziele, mit der config von ziel-schluessel.sh.
 #
 # Ohne Argument gilt /opt/deploy-runner/ziele.conf (Format: ziel-schluessel.sh).
-# Nutzt die Host-Aliase aus ~/.ssh/config (ziel-schluessel.sh).
 # Exit 0 nur, wenn jedes Ziel OK meldet.
 # Den Test dazu enthält lib/runner-deploy-login.test.mjs.
 
@@ -26,9 +25,11 @@ while IFS='|' read -r name _; do
   ZIELE+=("$name")
 done <"$CONF"
 
+SSH_CONFIG="${ZIELE_DIR:-/etc/deploy-runner/ziele}/config"
+
 fehler=0
 for z in "${ZIELE[@]}"; do
-  ssh -o BatchMode=yes -o ConnectTimeout=10 "$z" true </dev/null >/dev/null 2>&1
+  ssh -F "$SSH_CONFIG" -o BatchMode=yes -o ConnectTimeout=10 "$z" true </dev/null >/dev/null 2>&1
   rc=$?
   if [[ $rc -eq 0 ]]; then
     printf '%-20s OK\n' "$z"
