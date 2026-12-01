@@ -19,6 +19,15 @@ ExecStopPost=/opt/deploy-runner/runner-loop.sh aufraeumen
 Restart=always
 RestartSec=10
 KillMode=control-group
+# Sandbox je Lauf. Der Dienst startet je Job neu.
+# ProtectProc: Ein Job sieht keine fremden Prozesse, auch nicht die
+# JIT-Konfiguration des anderen Runners in dessen Befehlszeile.
+# PrivateTmp, PrivateIPC: eigenes /tmp, /var/tmp und IPC je Lauf.
+# NoNewPrivileges: kein Wechsel über setuid-Programme.
+ProtectProc=invisible
+PrivateTmp=yes
+PrivateIPC=yes
+NoNewPrivileges=yes
 TimeoutStopSec=60
 
 [Install]

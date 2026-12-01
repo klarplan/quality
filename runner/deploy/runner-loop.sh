@@ -10,14 +10,22 @@
 #   3. JIT-Konfiguration für einen Runner nur mit seinem Label. Ohne
 #      self-hosted und linux nimmt er keine CI-Jobs an (Run 46415354569).
 #   4. Frisches Runner-Verzeichnis aus dem geprüften Tarball, .env mit Hook.
-#   5. Reste des letzten Jobs beenden, Laufzeit-Ordner leer anlegen.
-#   6. run.sh als RUNNER_USER. Die App-Daten sieht dieser User nie.
+#   5. Vor dem API-Aufruf: Reste des letzten Jobs beenden, Cache-Slot
+#      räumen, Spuren des Users löschen, Schlüssel entziehen.
+#   6. run.sh als RUNNER_USER mit HOME und TMPDIR im frischen RUN_DIR.
+#      Die App-Daten sieht dieser User nie. Kein Job hinterlässt so einem
+#      späteren Job etwas: kein Home, kein /tmp, keine Prozesse.
 #   7. Schlüssel je Job: Der Hook (job-started.sh) schreibt das Repo nach
 #      $LAUF_DIR/<user>/anfrage/repo. Der Loop prüft es gegen
 #      repo-ziele.conf und legt genau den Schlüssel des Ziels nach
 #      $LAUF_DIR/<user>/ssh. ~/.ssh des Users zeigt dorthin (provision.sh).
 #      Nur die erste Anfrage zählt. Nach dem Job leert der Loop den Ordner.
 #      ExecStopPost ruft «runner-loop.sh aufraeumen», falls der Loop abbricht.
+#   8. npm-Cache je Repo: Bei der Freigabe verschiebt root den Cache des
+#      Repos aus $CACHE_DIR/repos/<user>/<repo> (0700, nur root) nach
+#      $CACHE_DIR/aktiv/<user>/npm. ~/.npm des Jobs zeigt dorthin. Nach dem
+#      Job verschiebt root ihn zurück. Ein Job sieht nie den Cache eines
+#      anderen Repos.
 #
 # root schreibt nie in das Home des Users. Der Laufzeit-Ordner gehört root,
 # nur anfrage/ gehört dem User. So kann ein Job root keinen Symlink
@@ -56,6 +64,9 @@ ZIELE_DIR=${ZIELE_DIR:-/etc/deploy-runner/ziele}
 ZIELE_CONF=${ZIELE_CONF:-$BASE/ziele.conf}
 REPO_ZIELE=${REPO_ZIELE:-$BASE/repo-ziele.conf}
 POLL=${POLL:-1}
+CACHE_DIR=${CACHE_DIR:-/var/cache/deploy-runner}
+SPUREN_WURZELN=${SPUREN_WURZELN:-/ /tmp /dev/shm /run /run/lock}
+RESTE_VERSUCHE=${RESTE_VERSUCHE:-50}
 
 # rolle_pruefen: Nur die zwei bekannten Paare aus User und Label.
 # Ein Tippfehler in der Unit startet sonst einen Runner mit falschen Rechten.
@@ -115,28 +126,108 @@ besitz() {
   chown "$1:$1" "$2"
 }
 
-# reste_beenden <user>: Beendet alle Prozesse des Users und wartet bis 5 s,
-# bis keiner mehr läuft. Ein Rest eines alten Jobs liest sonst den
-# Schlüssel des nächsten Jobs.
+# gruppe <user> <pfad>: Gibt den Pfad der Gruppe des Users. Besitzer bleibt root.
+gruppe() {
+  chgrp "$1" "$2"
+}
+
+# reste_beenden <user>: Beendet alle Prozesse des Users, nach effektiver und
+# realer uid. Wiederholt das bis RESTE_VERSUCHE × 0,1 s. Exit 1, wenn danach
+# noch ein Prozess lebt. Der Loop startet dann keinen Runner.
 reste_beenden() {
   local user=$1
-  pkill -KILL -u "$user" || true
-  for _ in $(seq 1 50); do
-    pgrep -u "$user" >/dev/null || return 0
+  for _ in $(seq 1 "$RESTE_VERSUCHE"); do
+    pkill -KILL -u "$user" || true
+    pkill -KILL -U "$user" || true
+    if ! pgrep -u "$user" >/dev/null && ! pgrep -U "$user" >/dev/null; then
+      return 0
+    fi
     sleep 0.1
   done
-  logger -t deploy-runner "Prozesse von ${user} laufen nach pkill weiter." || true
+  logger -t deploy-runner "Prozesse von ${user} laufen nach pkill weiter. Kein Runner-Start." || true
+  return 1
+}
+
+# spuren_loeschen <user>: Löscht alle Dateien des Users unter SPUREN_WURZELN,
+# ausser RUN_DIR und CACHE_DIR. Ohne -prune: -delete schaltet -depth ein.
+# Ein Fehler (Ordner mit fremden Dateien, fehlende Wurzel) bricht nicht ab.
+spuren_loeschen() {
+  local user=$1 w
+  for w in $SPUREN_WURZELN; do
+    [[ -d $w ]] || continue
+    find "$w" -xdev -mindepth 1 -user "$user" \
+      ! -path "$RUN_DIR" ! -path "$RUN_DIR/*" \
+      ! -path "$CACHE_DIR" ! -path "$CACHE_DIR/*" \
+      -delete 2>/dev/null ||
+      logger -t deploy-runner "Spuren von ${user} unter ${w} nicht ganz gelöscht." || true
+  done
+  return 0
 }
 
 # laufzeit_vorbereiten <user>: Legt $LAUF_DIR/<user> neu an.
-# ssh/ gehört root (0755), anfrage/ dem User (0700).
+# ssh/ gehört root mit Gruppe des Users (0750), anfrage/ dem User (0700).
 laufzeit_vorbereiten() {
   local user=$1 basis="${LAUF_DIR}/$1"
   install -d -m 0755 "$LAUF_DIR"
   rm -rf "$basis"
-  install -d -m 0755 "$basis" "$basis/ssh"
+  install -d -m 0755 "$basis"
+  install -d -m 0750 "$basis/ssh"
+  gruppe "$user" "$basis/ssh"
   install -d -m 0700 "$basis/anfrage"
   besitz "$user" "$basis/anfrage"
+}
+
+# home_vorbereiten <user>: Legt HOME und TMPDIR des Jobs im frischen RUN_DIR
+# an. ~/.npm zeigt auf den Cache-Slot des Users.
+home_vorbereiten() {
+  local user=$1
+  install -d -m 0700 "$RUN_DIR/home" "$RUN_DIR/tmp"
+  besitz "$user" "$RUN_DIR/home"
+  besitz "$user" "$RUN_DIR/tmp"
+  ln -s "${CACHE_DIR}/aktiv/${user}/npm" "$RUN_DIR/home/.npm"
+}
+
+# ---------- npm-Cache je Repo ----------
+
+# cache_holen <user> <repo>: Verschiebt den Cache des Repos in den Slot
+# $CACHE_DIR/aktiv/<user>/npm und merkt sich das Repo. Ohne Cache legt die
+# Funktion einen leeren an. Exit 1, wenn der Slot belegt ist.
+cache_holen() {
+  local user=$1 repo=$2 ablage slot
+  ablage="${CACHE_DIR}/repos/${user}/${repo#*/}"
+  slot="${CACHE_DIR}/aktiv/${user}/npm"
+  install -d -m 0700 "${CACHE_DIR}/repos" "${CACHE_DIR}/repos/${user}"
+  install -d -m 0755 "${CACHE_DIR}/aktiv" "${CACHE_DIR}/aktiv/${user}"
+  if [[ -e $slot || -L $slot ]]; then
+    logger -t deploy-runner "Cache-Slot von ${user} ist belegt." || true
+    return 1
+  fi
+  if [[ -d $ablage && ! -L $ablage ]]; then
+    mv "$ablage" "$slot" || return 1
+  else
+    install -d -m 0700 "$slot" || return 1
+    besitz "$user" "$slot" || return 1
+  fi
+  printf '%s\n' "$repo" >"${LAUF_DIR}/${user}/repo"
+}
+
+# cache_zurueck <user>: Verschiebt den Slot zurück zum gemerkten Repo.
+# Ohne gültige Merkdatei löscht die Funktion den Slot.
+cache_zurueck() {
+  local user=$1 slot merk repo ablage
+  slot="${CACHE_DIR}/aktiv/${user}/npm"
+  merk="${LAUF_DIR}/${user}/repo"
+  if [[ -e $slot || -L $slot ]]; then
+    if repo=$(anfrage_lesen "$merk"); then
+      ablage="${CACHE_DIR}/repos/${user}/${repo#*/}"
+      install -d -m 0700 "${CACHE_DIR}/repos" "${CACHE_DIR}/repos/${user}"
+      rm -rf "$ablage"
+      mv "$slot" "$ablage"
+    else
+      rm -rf "$slot"
+    fi
+  fi
+  rm -f "$merk"
 }
 
 # anfrage_lesen <datei>: Gibt das Repo aus der Anfrage aus.
@@ -154,10 +245,11 @@ anfrage_lesen() {
   printf '%s\n' "$inhalt"
 }
 
-# schluessel_freigeben <user> <repo>: Legt den Schlüssel des Ziels von
-# <repo> nach $LAUF_DIR/<user>/ssh, dazu config mit genau einem Host und
-# known_hosts mit genau einer Zeile. Exit 1 ohne Freigabe, wenn das Repo
-# kein Ziel hat oder der Schlüssel fehlt.
+# schluessel_freigeben <user> <repo>: Holt den Cache des Repos und legt den
+# Schlüssel des Ziels von <repo> nach $LAUF_DIR/<user>/ssh, dazu known_hosts
+# mit genau einer Zeile und zuletzt config mit genau einem Host. Die config
+# ist das Signal an den Hook. Exit 1 ohne Freigabe, wenn das Repo kein Ziel
+# hat, der Schlüssel fehlt, der Slot belegt ist oder ein Schritt scheitert.
 schluessel_freigeben() {
   local user=$1 repo=$2 ssh="${LAUF_DIR}/$1/ssh" ziel zeile login key
   if ! ziel=$(repo_ziel "$REPO_ZIELE" "$repo"); then
@@ -169,13 +261,29 @@ schluessel_freigeben() {
     return 1
   fi
   IFS='|' read -r _ login key _ <<<"$zeile"
-  install -m 0600 "${ZIELE_DIR}/ziel-${ziel}" "$ssh/ziel-${ziel}"
-  besitz "$user" "$ssh/ziel-${ziel}"
-  printf '%s ssh-ed25519 %s\n' "${login#*@}" "$key" >"$ssh/known_hosts"
-  # ssh setzt ~ selbst ein. Die config gilt so für jeden Runner-User.
+  if ! cache_holen "$user" "$repo"; then
+    logger -t deploy-runner "Cache für ${repo} nicht bereit (${user}). Kein Schlüssel freigegeben." || true
+    return 1
+  fi
+  # ssh setzt ~ selbst ein, über den Passwd-Eintrag des Users.
   # shellcheck disable=SC2088
-  host_block "$ziel" "$login" "~/.ssh/ziel-${ziel}" "~/.ssh/known_hosts" >"$ssh/config"
-  chmod 0644 "$ssh/known_hosts" "$ssh/config"
+  local id_datei="~/.ssh/ziel-${ziel}" known="~/.ssh/known_hosts"
+  if ! {
+    install -m 0600 "${ZIELE_DIR}/ziel-${ziel}" "$ssh/ziel-${ziel}" &&
+      besitz "$user" "$ssh/ziel-${ziel}" &&
+      printf '%s ssh-ed25519 %s\n' "${login#*@}" "$key" >"$ssh/known_hosts" &&
+      chmod 0640 "$ssh/known_hosts" &&
+      gruppe "$user" "$ssh/known_hosts" &&
+      host_block "$ziel" "$login" "$id_datei" "$known" >"$ssh/.config.neu" &&
+      chmod 0640 "$ssh/.config.neu" &&
+      gruppe "$user" "$ssh/.config.neu" &&
+      mv "$ssh/.config.neu" "$ssh/config"
+  }; then
+    logger -t deploy-runner "Freigabe ${ziel} für ${repo} gescheitert (${user})." || true
+    find "$ssh" -mindepth 1 -delete 2>/dev/null || true
+    cache_zurueck "$user"
+    return 1
+  fi
   logger -t deploy-runner "Schlüssel ${ziel} für ${repo} freigegeben (${user})." || true
 }
 
@@ -211,12 +319,21 @@ anfrage_warten() {
 main() {
   if [[ ${1:-} == "aufraeumen" ]]; then
     rolle_pruefen
-    reste_beenden "$RUNNER_USER"
+    reste_beenden "$RUNNER_USER" || true
+    cache_zurueck "$RUNNER_USER"
     schluessel_entziehen "$RUNNER_USER"
+    spuren_loeschen "$RUNNER_USER"
     return 0
   fi
 
   rolle_pruefen
+  # Vor dem API-Aufruf: Scheitert hier etwas, registriert der Loop keinen
+  # Runner bei GitHub. Überlebt ein Prozess, endet der Loop mit Exit 1.
+  reste_beenden "$RUNNER_USER"
+  cache_zurueck "$RUNNER_USER"
+  spuren_loeschen "$RUNNER_USER"
+  schluessel_entziehen "$RUNNER_USER"
+
   # shellcheck source=/dev/null
   source "$CONF_DIR/app.env"
   : "${APP_ID:?APP_ID fehlt in app.env}" "${INSTALLATION_ID:?INSTALLATION_ID fehlt in app.env}"
@@ -239,23 +356,24 @@ main() {
   # tar setzt den Modus von RUN_DIR aus dem Eintrag ./ des Tarballs auf 0755.
   # Ohne 0700 liest der andere Runner-User .credentials und .credentials_rsaparams.
   chmod 0700 "$RUN_DIR"
-
-  reste_beenden "$RUNNER_USER"
+  home_vorbereiten "$RUNNER_USER"
   laufzeit_vorbereiten "$RUNNER_USER"
 
   echo "Runner ${name} wartet auf einen Job."
   cd "$RUN_DIR"
   local pid rc=0
-  runuser -u "$RUNNER_USER" -- env -i HOME="/home/${RUNNER_USER}" USER="$RUNNER_USER" \
-    PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 \
+  runuser -u "$RUNNER_USER" -- env -i HOME="$RUN_DIR/home" TMPDIR="$RUN_DIR/tmp" \
+    USER="$RUNNER_USER" PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 \
     ./run.sh --jitconfig "$jit" &
   pid=$!
   unset jit
   anfrage_warten "$RUNNER_USER" "$pid"
   wait "$pid" || rc=$?
 
-  reste_beenden "$RUNNER_USER"
+  reste_beenden "$RUNNER_USER" || true
+  cache_zurueck "$RUNNER_USER"
   schluessel_entziehen "$RUNNER_USER"
+  spuren_loeschen "$RUNNER_USER"
   return "$rc"
 }
 
