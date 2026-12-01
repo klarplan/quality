@@ -32,7 +32,7 @@ Exit-Code 0 heisst Erfolg, 1 heisst Fehler, 2 heisst falscher Aufruf.
 1. **Preflight:** Der Arbeitsbaum ist sauber. `HEAD` ist `origin/main` oder ein Tag auf origin. Auf dem Ziel prüft der Preflight Werkzeuge, Platz und offenen Zustand.
 2. **Gate:** `quality deploy-check HEAD --wait 900`. Ohne `gh` fragt deploy-check die GitHub-API mit `curl` und `GH_TOKEN` unter `GITHUB_API_URL` (Standard `https://api.github.com`).
 3. **Build:** `git archive` des geprüften Commits in ein Temp-Verzeichnis, dann `BUILD_LOKAL`. Der Arbeitsbaum geht nie mit. Dazu kommt das `RELEASE`-Manifest. Mit `QUELLE` exportiert der Build nur diesen Unterordner. Er ist dann die Wurzel des Release.
-4. **Backup:** `DB_DUMP_CMD` schreibt nach `backups/<id>/db.sql.gz`. Fehlt `DB_DUMP_ENDE` in der letzten Inhaltszeile, bricht der Deploy ab.
+4. **Backup:** `DB_DUMP_CMD` schreibt nach `backups/<id>/db.sql.gz`. Scheitert der Dump oder fehlt `DB_DUMP_ENDE` in der letzten Inhaltszeile, bricht der Deploy ab. Die Prüfung liest die letzten Zeilen beim Schreiben mit und entpackt den Dump nicht ein zweites Mal. Mit `BACKUP_NUR_BEI_MIGRATION=1` läuft die Stufe erst nach der Prüfung, siehe «Backup nur vor einer Migration».
 5. **Stage:** rsync mit `--link-dest` auf die laufende Instanz nach `releases/<id>/`. Danach `SHARED_PATHS`, `COPY_PATHS` und `BUILD_ZIEL`.
 6. **Prüfung:** `RELEASE` passt zur ID, `VERIFY_CMD` ist grün, `MIGRATIONS_CMD` zeigt anstehende Migrationen.
 7. **Umschalten:** `QUIESCE_CMD`, Wartungsmodus nur bei anstehender Migration, Tausch, `MIGRATE_CMD`, `CACHE_CMD`, Wartung aus, `RESUME_CMD`. Danach räumt der Lauf alte Releases nach `KEEP_RELEASES` auf.

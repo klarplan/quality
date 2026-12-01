@@ -384,17 +384,7 @@ cmd_backup() {
     umask 077
     mkdir -p "$dir"
     chmod 700 "$BACKUPS"
-    if ! hook DB_DUMP_CMD "$quelle" | gzip >"$dir/db.sql.gz"; then
-      rm -rf "${dir:?}"
-      die "DB-Dump fehlgeschlagen"
-    fi
-    local ende="${DB_DUMP_ENDE:-Dump completed}"
-    if ! dump_ende_pruefen "$dir/db.sql.gz" "$ende"; then
-      local zeile
-      zeile="$(dump_inhaltsende "$dir/db.sql.gz" | cut -c 1-120)"
-      rm -rf "${dir:?}"
-      die "DB-Dump unvollständig: letzte Inhaltszeile ohne '$ende': '$zeile'"
-    fi
+    dump_schreiben "$quelle" "$dir"
     laufend >"$dir/live"
   )
   ok "Backup: $dir ($(du -sk "$dir" | cut -f1) KB)"
