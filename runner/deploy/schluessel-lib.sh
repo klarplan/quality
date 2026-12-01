@@ -59,7 +59,8 @@ ziel_zeile() {
 
 # host_block <name> <login> <identityfile> <known_hosts>: Ein Host-Block
 # für ~/.ssh/config. Ohne Agent, nur mit dem einen Schlüssel, nur mit dem
-# bekannten Host-Key.
+# bekannten Host-Key. UpdateHostKeys no: known_hosts gehört im Job root,
+# ssh soll sie nicht ändern wollen.
 host_block() {
   local name=$1 login=$2 identity=$3 known=$4
   cat <<EOF
@@ -71,5 +72,6 @@ Host ${name}
   IdentityAgent none
   StrictHostKeyChecking yes
   UserKnownHostsFile ${known}
+  UpdateHostKeys no
 EOF
 }
