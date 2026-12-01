@@ -134,6 +134,8 @@ Auf dem Ziel sehen sie die Variablen `DEPLOY_BASIS`, `DEPLOY_UMGEBUNG` und `DEPL
 
 `deploy/vorlagen/deploy.yml` gehört unverändert nach `.github/workflows/deploy.yml`.
 Der Job-Start-Hook des Runners lässt nur diesen Dateinamen zu, nur `workflow_dispatch` und nur `refs/heads/main`.
+`rollback` läuft auf einem eigenen Runner mit Label `deploy-rollback`. Er wartet so nicht hinter Deploys anderer Repos.
+Dieser Runner weist jede andere Aktion ab. Alle anderen Aktionen laufen auf dem Runner mit Label `deploy`.
 
 Die Eingaben sind `umgebung`, `aktion`, `release`, `mit_db` und `bestaetigung`.
 `deploy` und `rollback` auf production brauchen `bestaetigung` = `production`.

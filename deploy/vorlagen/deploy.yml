@@ -41,13 +41,17 @@ permissions:
   statuses: read
 
 # Nie zwei Läufe auf dieselbe Umgebung. Ein laufender Deploy wird nicht abgebrochen.
+# Ein Rollback auf dieselbe Umgebung derselben Repo wartet darum auf den Deploy.
 concurrency:
   group: deploy-${{ inputs.umgebung }}
   cancel-in-progress: false
 
 jobs:
   deploy:
-    runs-on: [deploy]
+    # rollback läuft auf einem eigenen Runner (Label deploy-rollback).
+    # Er wartet so nicht hinter Deploys anderer Repos. Alles andere läuft auf deploy.
+    # Der Hook des Rollback-Runners weist jede andere Aktion ab.
+    runs-on: ${{ inputs.aktion == 'rollback' && 'deploy-rollback' || 'deploy' }}
     timeout-minutes: 60
     steps:
       - name: Bestätigung prüfen

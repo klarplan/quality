@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
 #
-# Login-Test je Deploy-Ziel. Als User deploy auf dem Deploy-Runner ausführen:
+# Login-Test je Deploy-Ziel. Auf dem Deploy-Runner für beide User ausführen:
 #
 #   sudo -u deploy -H bash login-test.sh [ziele.conf]
+#   sudo -u deploy-rb -H bash login-test.sh [ziele.conf]
+#
+# deploy-rb ist der User des Rollback-Runners. Seine Schlüssel kopiert
+# rollback-schluessel.sh. ziele.conf muss für beide User lesbar sein.
 #
 # Ohne Argument gilt /opt/deploy-runner/ziele.conf (Format: ziel-schluessel.sh).
 # Nutzt die Host-Aliase aus ~/.ssh/config (ziel-schluessel.sh).
