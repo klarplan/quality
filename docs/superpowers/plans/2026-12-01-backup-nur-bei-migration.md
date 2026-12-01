@@ -32,11 +32,13 @@
 ### Task 1: F im Profil Verzeichnis
 
 **Files:**
+
 - Modify: `deploy/verzeichnis/lib.sh` (`main`, Fall `deploy`)
 - Modify: `deploy/verzeichnis/remote.sh` (`cmd_backup`, `cmd_preflight`, neue `migrationen_zaehlen`)
 - Test: `lib/deploy-verzeichnis.test.mjs`, neuer Block «Backup nur bei Migration»
 
 **Interfaces:**
+
 - Produces: `cmd_backup <id> [--nur-bei-migration]`. `migrationen_zaehlen <verzeichnis>` gibt eine Zahl aus oder endet mit `die`.
 
 - [ ] **Step 1: Failing tests schreiben**
@@ -79,11 +81,13 @@ Expected: alle PASS.
 ### Task 3: B — Prüfung ohne zweites Entpacken, beide Profile
 
 **Files:**
+
 - Modify: `deploy/gemeinsam/ziel.sh` (`dump_inhaltsende` liest Klartext von stdin; neu `dump_schreiben`)
 - Modify: `deploy/verzeichnis/remote.sh` und `deploy/image/remote.sh` (`cmd_backup`)
 - Test: beide Testdateien
 
 **Interfaces:**
+
 - Consumes: `hook`, `die` aus `ziel.sh`; `dump_inhaltsende` der pg_dump-Karte.
 - Produces: `dump_schreiben <hook-cwd> <dir> <ende>`. Schreibt `<dir>/db.sql.gz`. Exit 0 nur bei Exit 0 von Dump, tee, gzip und tail und gefundener Endmarke. Sonst `rm -rf <dir>` und `die` mit «DB-Dump fehlgeschlagen» oder «DB-Dump unvollständig: letzte Inhaltszeile ohne '<ende>': '<zeile>'». `dump_ende_pruefen` arbeitet danach auf Klartext.
 
