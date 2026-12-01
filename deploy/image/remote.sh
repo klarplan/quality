@@ -699,7 +699,7 @@ cmd_rollback() {
   if [ "$with_db" = 1 ]; then
     [ -n "${DB_RESTORE_CMD:-}" ] || die "keine DB konfiguriert: DB_RESTORE_CMD ist leer"
     dump="$(dump_fuer "$id")"
-    [ -n "$dump" ] || die "kein Dump nach Release $id in $BACKUPS"
+    [ -n "$dump" ] || die "Kein Dump nach Release $id in $BACKUPS. Ein Deploy ohne anstehende Migration zieht kein Backup (Verzeichnis mit BACKUP_NUR_BEI_MIGRATION, Image immer). Die DB passt dann ohne Restore zu $id. Einen älteren Stand liefert nur das Backup ausserhalb des Deploys."
   fi
   DEPLOY_RELEASE="$id"
   docker_ruhig_warten || exit 1
