@@ -23,12 +23,19 @@
 #   - 2 GB Swap, vm.swappiness 10
 #   - User deploy und deploy-rb ohne sudo
 #   - /opt/deploy-runner: Runner-Software, job-started.sh, runner-loop.sh,
-#     ziel-schluessel.sh, login-test.sh, rollback-schluessel.sh
+#     schluessel-lib.sh, ziel-schluessel.sh, login-test.sh
 #   - /etc/deploy-runner (nur root): Platz für app.env und app.pem der GitHub App
+#   - /etc/deploy-runner/ziele (nur root): Schlüssel der Ziele. Ein Job
+#     bekommt davon genau einen, den seines Repos (runner-loop.sh).
+#   - ~/.ssh von deploy und deploy-rb zeigt auf /run/deploy-runner/<user>/ssh.
+#     Dort liegt nur während eines Jobs der eine Schlüssel.
 #   - systemd-Dienste deploy-runner und deploy-runner-rollback
 #     (starten erst, wenn app.env und app.pem da sind)
-#   - Schlüssel der Ziele auch bei deploy-rb, sobald deploy sie hat
+#   - cron und at nur für root. Ein Job hinterlässt so keinen Prozess, der
+#     den Schlüssel eines späteren Jobs liest.
 #   - SSH nur mit Key, Journal 500 MB, unattended-upgrades mit Neustart
+#
+# Mit «source» geladen, definiert das Skript nur seine Funktionen.
 #
 # Die Tests dazu enthält lib/runner-deploy-provision.test.mjs.
 
@@ -40,14 +47,47 @@ RUNNER_VERSION="2.338.2"
 RUNNER_SHA256="baebf204307bac6193480852732f0aba2ae97b6c5597c244f4d5558390147c40"
 
 BASE=/opt/deploy-runner
+ZIELE_DIR=/etc/deploy-runner/ziele
+LAUF_DIR=/run/deploy-runner
 HIER=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+
+# schluessel_uebernehmen <quelle> <ziele_dir>: Übernimmt vorhandene
+# Schlüssel ziel-* aus dem alten ~/.ssh von deploy. Die Ziele kennen genau
+# diese Public Keys. Ein vorhandener Schlüssel in <ziele_dir> bleibt.
+schluessel_uebernehmen() {
+  local quelle=$1 ziele=$2 f name modus
+  [[ -d $quelle && ! -L $quelle ]] || return 0
+  shopt -s nullglob
+  for f in "$quelle"/ziel-*; do
+    name=$(basename "$f")
+    [[ -e "$ziele/$name" ]] && continue
+    modus=0600
+    [[ $name == *.pub ]] && modus=0644
+    install -m "$modus" "$f" "$ziele/$name"
+  done
+  shopt -u nullglob
+}
+
+# ssh_link <home> <lauf_ssh> <sicherung>: ~/.ssh wird ein Link auf den
+# Laufzeit-Ordner. Ein echtes ~/.ssh verschiebt die Funktion nach <sicherung>.
+ssh_link() {
+  local home=$1 ziel=$2 sicherung=$3
+  if [[ -d "$home/.ssh" && ! -L "$home/.ssh" ]]; then
+    mv "$home/.ssh" "$sicherung"
+  fi
+  ln -sfn "$ziel" "$home/.ssh"
+}
+
+if [[ ${BASH_SOURCE[0]} != "$0" ]]; then
+  return 0
+fi
 
 if [[ $EUID -ne 0 ]]; then
   echo "Als root ausführen." >&2
   exit 1
 fi
-for f in job-started.sh runner-loop.sh deploy-runner.service deploy-runner-rollback.service \
-  ziel-schluessel.sh login-test.sh rollback-schluessel.sh; do
+for f in job-started.sh runner-loop.sh schluessel-lib.sh deploy-runner.service \
+  deploy-runner-rollback.service ziel-schluessel.sh login-test.sh; do
   [[ -f "$HIER/$f" ]] || { echo "$f fehlt neben provision.sh." >&2; exit 1; }
 done
 
@@ -105,22 +145,37 @@ install -o root -g root -m 0755 "$HIER/job-started.sh" "$BASE/job-started.sh"
 install -o root -g root -m 0755 "$HIER/runner-loop.sh" "$BASE/runner-loop.sh"
 install -o root -g root -m 0755 "$HIER/ziel-schluessel.sh" "$BASE/ziel-schluessel.sh"
 install -o root -g root -m 0755 "$HIER/login-test.sh" "$BASE/login-test.sh"
-install -o root -g root -m 0755 "$HIER/rollback-schluessel.sh" "$BASE/rollback-schluessel.sh"
+install -o root -g root -m 0755 "$HIER/schluessel-lib.sh" "$BASE/schluessel-lib.sh"
+# Vorgänger von «Schlüssel je Job». Kopierte alle Schlüssel zu deploy-rb.
+rm -f "$BASE/rollback-schluessel.sh"
 install -o root -g root -m 0644 "$HIER/deploy-runner.service" /etc/systemd/system/deploy-runner.service
 install -o root -g root -m 0644 "$HIER/deploy-runner-rollback.service" /etc/systemd/system/deploy-runner-rollback.service
 install -d -o root -g root -m 0700 /etc/deploy-runner
 systemctl daemon-reload
 systemctl enable deploy-runner >/dev/null
 systemctl enable deploy-runner-rollback >/dev/null
+
+echo "==> Schlüssel je Job"
+install -d -o root -g root -m 0700 /etc/deploy-runner/ziele
+schluessel_uebernehmen /home/deploy/.ssh "$ZIELE_DIR"
+for u in deploy deploy-rb; do
+  ssh_link "/home/$u" "$LAUF_DIR/$u/ssh" "/root/ssh-vor-schluessel-je-job-$u-$(date +%Y%m%d-%H%M%S)"
+done
+if [[ ! -f $BASE/repo-ziele.conf ]]; then
+  echo "    $BASE/repo-ziele.conf fehlt. Ohne sie gibt der Loop keinen Schlüssel frei."
+fi
+
+echo "==> cron und at nur für root"
+printf 'root\n' >/etc/cron.allow
+printf 'root\n' >/etc/at.allow
+chmod 0644 /etc/cron.allow /etc/at.allow
+
 if [[ -f /etc/deploy-runner/app.env && -f /etc/deploy-runner/app.pem ]]; then
   systemctl restart deploy-runner
   systemctl restart deploy-runner-rollback
 else
   echo "    app.env oder app.pem fehlt in /etc/deploy-runner. Die Dienste starten noch nicht."
 fi
-
-echo "==> Schlüssel der Ziele für deploy-rb"
-"$BASE/rollback-schluessel.sh"
 
 echo "==> Journal auf 500 MB begrenzt"
 install -d /etc/systemd/journald.conf.d
@@ -172,5 +227,5 @@ for u in deploy deploy-rb; do
 done
 
 echo "Fertig. Nächste Schritte: app.env und app.pem nach /etc/deploy-runner."
-echo "Dann ziel-schluessel.sh als deploy und rollback-schluessel.sh als root."
-echo "Zum Schluss login-test.sh als deploy und als deploy-rb."
+echo "Dann ziele.conf und repo-ziele.conf nach $BASE und ziel-schluessel.sh als root."
+echo "Zum Schluss login-test.sh als root."
