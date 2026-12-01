@@ -51,7 +51,7 @@ Reicht es klar nicht, folgt Weg C mit einem grösseren `deploy-runner` (CPX22). 
 2. **Gate:** `quality deploy-check HEAD --wait 900`.
 3. **Artefakt:** Die Box zieht `<IMAGE>:<sha>` mit drei Versuchen. Sie liest den Digest aus `RepoDigests` und prüft das Label revision. Der Runner braucht so keinen GHCR-Zugang.
 4. **Stage:** `docker compose pull` der Dienste mit dem neuen Digest in einer Kopie der `.env`. Die laufenden Container bleiben.
-5. **Backup:** `MIGRATIONS_CMD` zählt anstehende Migrationen mit dem neuen Image. Ist die Zahl grösser 0 oder unbekannt, schreibt `DB_DUMP_CMD` nach `backups/<id>/db.sql.gz`. Fehlt `DB_DUMP_ENDE` in der letzten Zeile, bricht der Deploy vor dem Start ab.
+5. **Backup:** `MIGRATIONS_CMD` zählt anstehende Migrationen mit dem neuen Image. Ist die Zahl grösser 0 oder unbekannt, schreibt `DB_DUMP_CMD` nach `backups/<id>/db.sql.gz`. Fehlt `DB_DUMP_ENDE` in der letzten Inhaltszeile, bricht der Deploy vor dem Start ab. Leerzeilen, `--` und `\unrestrict …` am Ende zählen nicht: pg_dump ab 16.10 schreibt sie nach der Marke.
 6. **Prüfung:** Der Release-Eintrag `releases/<id>` entsteht. Er hält Commit, Image, Digest, Zeit, Auslöser und Gate.
 7. **Umschalten:** `QUIESCE_CMD`, Zeile `DIGEST_VAR` in `<STACK>/.env` atomar tauschen, `docker compose up -d` der Dienste, `MIGRATE_CMD`, Health-Wait, Digest-Prüfung je Container, `RESUME_CMD`, `NACH_UP_CMD`.
 8. **Smoke-Test:** `SMOKE_CHECKS` gegen die URL der Umgebung. Rot im Smoke-Test oder im Umschalten startet den vorigen Digest wieder und endet mit Exit 1.
@@ -108,7 +108,7 @@ Pflicht sind `PROFIL`, `IMAGE`, `DIGEST_VAR` und `<UMGEBUNG>_ZIEL`, `<UMGEBUNG>_
 | `HEALTH_INTERVALL`                  | `4`              | Sekunden zwischen zwei Abfragen im Health-Wait.                                                                                                            |
 | `PULL_PAUSE`                        | `10`             | Pause zwischen den drei Versuchen von `docker pull`: Versuch × `PULL_PAUSE` Sekunden.                                                                      |
 | `DB_DUMP_CMD`                       | leer             | Schreibt den Dump nach stdout. Läuft im Stack-Ordner. Leer heisst: keine DB, kein Backup, kein `--with-db`.                                                |
-| `DB_DUMP_ENDE`                      | `Dump completed` | Text der letzten Zeile des Dumps. Postgres: `PostgreSQL database dump complete`. MySQL: `Dump completed`.                                                  |
+| `DB_DUMP_ENDE`                      | `Dump completed` | Text der letzten Inhaltszeile des Dumps. Postgres: `PostgreSQL database dump complete`. MySQL: `Dump completed`.                                           |
 | `DB_RESTORE_CMD`                    | leer             | Liest den Dump von stdin. Nötig für `rollback --with-db`.                                                                                                  |
 | `MIGRATIONS_CMD`                    | leer             | Gibt in der letzten Zeile die Zahl anstehender Migrationen aus. Sieht `DEPLOY_REF`. Leer heisst: unbekannt, also Dump. Scheitert er, bricht der Deploy ab. |
 | `MIGRATE_CMD`                       | leer             | Migration nach `docker compose up -d`. Leer, wenn das Image beim Start selbst migriert (adboard).                                                          |

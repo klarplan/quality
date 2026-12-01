@@ -499,9 +499,11 @@ cmd_backup() {
       die "DB-Dump fehlgeschlagen"
     fi
     local ende="${DB_DUMP_ENDE:-Dump completed}"
-    if ! gzip -dc "$dir/db.sql.gz" | tail -n 1 | grep -qF -- "$ende"; then
+    if ! dump_ende_pruefen "$dir/db.sql.gz" "$ende"; then
+      local zeile
+      zeile="$(dump_inhaltsende "$dir/db.sql.gz" | cut -c 1-120)"
       rm -rf "${dir:?}"
-      die "DB-Dump unvollständig: letzte Zeile ohne '$ende'"
+      die "DB-Dump unvollständig: letzte Inhaltszeile ohne '$ende': '$zeile'"
     fi
     printf '%s\n' "$live" >"$dir/live"
   )
