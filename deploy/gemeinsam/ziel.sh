@@ -53,24 +53,47 @@ release_id_pruefen() {
     die "Release-ID '$1' hat nicht die Form JJJJMMTT-hhmmss-<sha7>"
 }
 
-# dump_inhaltsende <datei.gz> — letzte Inhaltszeile des Dumps nach stdout.
+# dump_inhaltsende — letzte Inhaltszeile des Dumps nach stdout. Liest Klartext von stdin.
 # Übersprungen am Ende: Leerzeilen, die Zeile «--» und «\unrestrict <schlüssel>».
 # pg_dump ab 16.10 schreibt nach der Marke «--», eine Leerzeile, \unrestrict und
 # eine Leerzeile (Befund adboard 30.11.2026, pg_dump 16.14).
 dump_inhaltsende() {
-  gzip -dc "$1" | awk '
+  awk '
     /^[[:space:]]*$/ || $0 == "--" || /^\\unrestrict / { next }
     { z = $0 }
     END { print z }
   '
 }
 
-# dump_ende_pruefen <datei.gz> <ende> — Exit 0, wenn die letzte Inhaltszeile <ende> enthält.
-# <ende> ist fester Text, kein Muster.
-dump_ende_pruefen() {
-  local z
-  z="$(dump_inhaltsende "$1")" || return 1
-  [[ "$z" == *"$2"* ]]
+# dump_schreiben <verzeichnis> <ordner> — DB_DUMP_CMD läuft in <verzeichnis> und
+# schreibt nach <ordner>/db.sql.gz. Die Prüfung entpackt den Dump nicht ein zweites Mal:
+# tee gibt den Strom über eine Named Pipe an tail, das die letzten 20 Zeilen behält.
+# gzip bekommt die Bytes unverändert. Eine Prozess-Substitution ginge nicht, denn
+# bash 3.2 kann nicht auf sie warten.
+# Grün nur bei Exit 0 von Dump, tee, gzip und tail und mit DB_DUMP_ENDE in der letzten
+# Inhaltszeile. Sonst entfernt die Funktion <ordner> und bricht ab.
+dump_schreiben() {
+  local quelle="$1" dir="$2" ende="${DB_DUMP_ENDE:-Dump completed}"
+  local fifo="$2/.ende.fifo" rest="$2/.ende" tpid ok=1 zeile
+  rm -f "$fifo" "$rest"
+  mkfifo -m 600 "$fifo" || die "Named Pipe in $dir nicht angelegt"
+  tail -n 20 <"$fifo" >"$rest" &
+  tpid=$!
+  hook DB_DUMP_CMD "$quelle" | tee "$fifo" | gzip >"$dir/db.sql.gz" || ok=0
+  # Öffnete tee die Pipe nie, wartet tail sonst ewig.
+  if [ "$ok" != 1 ]; then kill "$tpid" 2>/dev/null || true; fi
+  wait "$tpid" || ok=0
+  rm -f "$fifo"
+  if [ "$ok" != 1 ]; then
+    rm -rf "${dir:?}"
+    die "DB-Dump fehlgeschlagen"
+  fi
+  zeile="$(dump_inhaltsende <"$rest")"
+  rm -f "$rest"
+  if [[ "$zeile" != *"$ende"* ]]; then
+    rm -rf "${dir:?}"
+    die "DB-Dump unvollständig: letzte Inhaltszeile ohne '$ende': '$(printf '%s' "$zeile" | cut -c 1-120)'"
+  fi
 }
 
 # all_but_newest <keep> <name…> — alle ausser den <keep> neuesten (Namen beginnen

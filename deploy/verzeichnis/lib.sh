@@ -204,11 +204,20 @@ main() {
         dry_run
         return 0
       fi
-      step "Backup"
-      ziel backup "$ID"
+      # Mit BACKUP_NUR_BEI_MIGRATION zieht der Lauf das Backup erst nach der Prüfung.
+      # Erst dann kennt das Ziel die Zahl der Migrationen. Bis zum Umschalten
+      # bleiben die laufende Instanz und die DB unverändert.
+      if [ "${BACKUP_NUR_BEI_MIGRATION:-}" != 1 ]; then
+        step "Backup"
+        ziel backup "$ID"
+      fi
       stage
       step "Prüfung $ID"
       ziel verify "$ID"
+      if [ "${BACKUP_NUR_BEI_MIGRATION:-}" = 1 ]; then
+        step "Backup"
+        ziel backup "$ID" --nur-bei-migration
+      fi
       step "Umschalten auf $ID"
       ziel umschalten "$ID"
       STAGE_ID=""

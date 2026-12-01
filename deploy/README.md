@@ -32,12 +32,26 @@ Exit-Code 0 heisst Erfolg, 1 heisst Fehler, 2 heisst falscher Aufruf.
 1. **Preflight:** Der Arbeitsbaum ist sauber. `HEAD` ist `origin/main` oder ein Tag auf origin. Auf dem Ziel prüft der Preflight Werkzeuge, Platz und offenen Zustand.
 2. **Gate:** `quality deploy-check HEAD --wait 900`. Ohne `gh` fragt deploy-check die GitHub-API mit `curl` und `GH_TOKEN` unter `GITHUB_API_URL` (Standard `https://api.github.com`).
 3. **Build:** `git archive` des geprüften Commits in ein Temp-Verzeichnis, dann `BUILD_LOKAL`. Der Arbeitsbaum geht nie mit. Dazu kommt das `RELEASE`-Manifest. Mit `QUELLE` exportiert der Build nur diesen Unterordner. Er ist dann die Wurzel des Release.
-4. **Backup:** `DB_DUMP_CMD` schreibt nach `backups/<id>/db.sql.gz`. Fehlt `DB_DUMP_ENDE` in der letzten Inhaltszeile, bricht der Deploy ab.
+4. **Backup:** `DB_DUMP_CMD` schreibt nach `backups/<id>/db.sql.gz`. Scheitert der Dump oder fehlt `DB_DUMP_ENDE` in der letzten Inhaltszeile, bricht der Deploy ab. Die Prüfung liest die letzten Zeilen beim Schreiben mit und entpackt den Dump nicht ein zweites Mal. Mit `BACKUP_NUR_BEI_MIGRATION=1` läuft die Stufe erst nach der Prüfung, siehe «Backup nur vor einer Migration».
 5. **Stage:** rsync mit `--link-dest` auf die laufende Instanz nach `releases/<id>/`. Danach `SHARED_PATHS`, `COPY_PATHS` und `BUILD_ZIEL`.
 6. **Prüfung:** `RELEASE` passt zur ID, `VERIFY_CMD` ist grün, `MIGRATIONS_CMD` zeigt anstehende Migrationen. Ist `MIGRATIONS_CMD` rot oder fehlt die Zahl, bricht der Deploy ab.
 7. **Umschalten:** `MIGRATIONS_CMD` zählt nochmals, rot bricht vor `QUIESCE_CMD` ab. Dann `QUIESCE_CMD`, Wartungsmodus nur bei anstehender Migration, Tausch, `MIGRATE_CMD`, `CACHE_CMD`, Wartung aus, `RESUME_CMD`. Danach räumt der Lauf alte Releases nach `KEEP_RELEASES` auf.
 8. **Smoke-Test:** `SMOKE_CHECKS` gegen die URL der Umgebung. Bei Rot schaltet der Lauf auf das vorige Release zurück und endet mit Exit 1. Die Migration bleibt. Die Meldung sagt das, wenn `MIGRATE_CMD` gesetzt ist. Danach zeigt «voriges Release» wieder auf den Stand vor dem roten Deploy.
 9. **Protokoll:** Das `RELEASE`-Manifest liegt im Release. Jeder Prod-Deploy setzt den Git-Tag `deploy/production/<id>` und pusht ihn.
+
+### Backup nur vor einer Migration
+
+Mit `BACKUP_NUR_BEI_MIGRATION=1` zieht der Deploy das Backup erst nach der Prüfung (Stufe 6) und vor dem Umschalten.
+Meldet `MIGRATIONS_CMD` im Stage 0, entfällt das Backup. Das Log sagt «keine anstehende Migration, kein Backup».
+Ein Backup braucht so viel Zeit wie der Dump. Bei mautic_birlingo sind das rund 400 s je Deploy (Messung 01.12.2026).
+
+- `MIGRATIONS_CMD` ist Pflicht. Fehlt er, bricht der Preflight ab.
+- Scheitert `MIGRATIONS_CMD` oder gibt er keine Zahl aus, bricht der Deploy ab. Die laufende Instanz bleibt unverändert.
+- Bis zum Umschalten ändert der Deploy weder die laufende Instanz noch die DB. Das gilt nur, wenn `BUILD_ZIEL` und `VERIFY_CMD` die DB nicht schreiben.
+- Setz den Schlüssel nur, wenn `MIGRATIONS_CMD` die echte Zahl meldet. Meldet er immer 0, zieht der Deploy nie mehr einen Dump. Darum ist das Verhalten ein Schlüssel und kein Standard.
+- `rollback --with-db` findet für ein Release ohne Backup keinen Dump. Die DB passt dann ohne Restore. Einen älteren Stand liefert nur das Backup ausserhalb des Deploys.
+
+Die Liste je Repo steht in `docs/backup-nur-bei-migration-repos.md`.
 
 Die Release-ID hat die Form `<JJJJMMTT-hhmmss>-<sha7>`, die Zeit in UTC.
 Läuft beim ersten Deploy (`mv`) schon eine Instanz ohne `RELEASE`-Manifest, heisst sie danach `<JJJJMMTT-hhmmss>-vorher`. Sie fällt wie jedes Release unter `KEEP_RELEASES`.
@@ -107,6 +121,7 @@ Pflicht sind `<UMGEBUNG>_ZIEL`, `<UMGEBUNG>_BASIS` und `<UMGEBUNG>_URL` für die
 | `DB_RESTORE_CMD`                            | leer             | Liest den Dump von stdin. Nötig für `rollback --with-db`.                                                                                                                                                                                                   |
 | `VERIFY_CMD`                                | leer             | Prüft den Stage, z. B. ob die App bootet. Rot bricht ab, die laufende Instanz bleibt.                                                                                                                                                                       |
 | `MIGRATIONS_CMD`                            | leer             | Gibt in der letzten Zeile die Zahl anstehender Migrationen aus. Grösser 0 schaltet den Wartungsmodus ein. Rot oder ohne Zahl bricht den Deploy vor dem Tausch ab.                                                                                           |
+| `BACKUP_NUR_BEI_MIGRATION`                  | leer             | `1`: Backup erst nach der Prüfung und nur bei anstehender Migration. Braucht `MIGRATIONS_CMD`. Siehe «Backup nur vor einer Migration».                                                                                                                      |
 | `MIGRATE_CMD`                               | leer             | Migration in der neuen Instanz nach dem Tausch. Rot lässt den Wartungsmodus an und endet mit Exit 1.                                                                                                                                                        |
 | `CACHE_CMD`                                 | leer             | Cache leeren und aufbauen nach der Migration.                                                                                                                                                                                                               |
 | `MAINTENANCE_ON_CMD`, `MAINTENANCE_OFF_CMD` | leer             | Wartungsmodus an und aus. Läuft bei anstehender Migration und bei `rollback --with-db`. Siehe «Wartungsmodus».                                                                                                                                              |
@@ -185,6 +200,7 @@ bin/deploy rollback production <release-id> --with-db
 
 Der Code-Rollback ist der Normalfall. Eine Migration muss darum mit dem Code des Vorstands verträglich sein.
 `--with-db` warnt vorher und spielt den jüngsten Dump ein, der entstand, während `<release-id>` lief. Das ist der Stand direkt vor dem Deploy, der `<release-id>` abgelöst hat.
+Fehlt dieser Dump, nennt die Meldung den häufigsten Grund: Der Deploy danach hatte keine anstehende Migration und zog kein Backup.
 Mit `--with-db` läuft der Rollback so: `QUIESCE_CMD`, `MAINTENANCE_ON_CMD`, Tausch, `DB_RESTORE_CMD`, `CACHE_CMD`, `MAINTENANCE_OFF_CMD`, `RESUME_CMD`.
 Während des Restore beantwortet so kein Code Anfragen auf einer halb eingespielten DB. Ohne `MAINTENANCE_ON_CMD` fehlt dieser Schutz.
 Ohne ID nimmt `rollback` das vorige Release. Nach einem Abbruch im Umschalten nimmt es das alte Release aus `.deploy/umschalten`.
