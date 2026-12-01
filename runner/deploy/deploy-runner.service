@@ -9,6 +9,8 @@ ConditionPathExists=/etc/deploy-runner/app.pem
 Type=simple
 User=root
 ExecStart=/opt/deploy-runner/runner-loop.sh
+# Leert den Schlüssel des Jobs auch, wenn der Loop abbricht.
+ExecStopPost=/opt/deploy-runner/runner-loop.sh aufraeumen
 # Ein Runner nimmt genau einen Job. Danach startet systemd einen neuen.
 Restart=always
 RestartSec=10

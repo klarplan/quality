@@ -10,7 +10,18 @@
 #   3. JIT-Konfiguration für einen Runner nur mit seinem Label. Ohne
 #      self-hosted und linux nimmt er keine CI-Jobs an (Run 46415354569).
 #   4. Frisches Runner-Verzeichnis aus dem geprüften Tarball, .env mit Hook.
-#   5. run.sh als RUNNER_USER. Die App-Daten sieht dieser User nie.
+#   5. Reste des letzten Jobs beenden, Laufzeit-Ordner leer anlegen.
+#   6. run.sh als RUNNER_USER. Die App-Daten sieht dieser User nie.
+#   7. Schlüssel je Job: Der Hook (job-started.sh) schreibt das Repo nach
+#      $LAUF_DIR/<user>/anfrage/repo. Der Loop prüft es gegen
+#      repo-ziele.conf und legt genau den Schlüssel des Ziels nach
+#      $LAUF_DIR/<user>/ssh. ~/.ssh des Users zeigt dorthin (provision.sh).
+#      Nur die erste Anfrage zählt. Nach dem Job leert der Loop den Ordner.
+#      ExecStopPost ruft «runner-loop.sh aufraeumen», falls der Loop abbricht.
+#
+# root schreibt nie in das Home des Users. Der Laufzeit-Ordner gehört root,
+# nur anfrage/ gehört dem User. So kann ein Job root keinen Symlink
+# unterschieben.
 #
 # Zwei Rollen, gesetzt per Environment= in der Unit:
 #   - deploy-runner.service: User deploy, Label deploy, Verzeichnis run
@@ -30,6 +41,9 @@
 
 set -euo pipefail
 
+# shellcheck source=/dev/null
+source "$(dirname "${BASH_SOURCE[0]}")/schluessel-lib.sh"
+
 ORG="standout-ch"
 API="https://api.github.com"
 BASE=/opt/deploy-runner
@@ -37,6 +51,11 @@ CONF_DIR=/etc/deploy-runner
 RUNNER_USER=${RUNNER_USER:-deploy}
 RUNNER_LABEL=${RUNNER_LABEL:-deploy}
 RUN_DIR=${RUN_DIR:-$BASE/run}
+LAUF_DIR=${LAUF_DIR:-/run/deploy-runner}
+ZIELE_DIR=${ZIELE_DIR:-/etc/deploy-runner/ziele}
+ZIELE_CONF=${ZIELE_CONF:-$BASE/ziele.conf}
+REPO_ZIELE=${REPO_ZIELE:-$BASE/repo-ziele.conf}
+POLL=${POLL:-1}
 
 # rolle_pruefen: Nur die zwei bekannten Paare aus User und Label.
 # Ein Tippfehler in der Unit startet sonst einen Runner mit falschen Rechten.
@@ -89,7 +108,114 @@ api() {
     "${API}${path}"
 }
 
+# ---------- Schlüssel je Job ----------
+
+# besitz <user> <pfad>: Gibt den Pfad dem User.
+besitz() {
+  chown "$1:$1" "$2"
+}
+
+# reste_beenden <user>: Beendet alle Prozesse des Users und wartet bis 5 s,
+# bis keiner mehr läuft. Ein Rest eines alten Jobs liest sonst den
+# Schlüssel des nächsten Jobs.
+reste_beenden() {
+  local user=$1
+  pkill -KILL -u "$user" || true
+  for _ in $(seq 1 50); do
+    pgrep -u "$user" >/dev/null || return 0
+    sleep 0.1
+  done
+  logger -t deploy-runner "Prozesse von ${user} laufen nach pkill weiter." || true
+}
+
+# laufzeit_vorbereiten <user>: Legt $LAUF_DIR/<user> neu an.
+# ssh/ gehört root (0755), anfrage/ dem User (0700).
+laufzeit_vorbereiten() {
+  local user=$1 basis="${LAUF_DIR}/$1"
+  install -d -m 0755 "$LAUF_DIR"
+  rm -rf "$basis"
+  install -d -m 0755 "$basis" "$basis/ssh"
+  install -d -m 0700 "$basis/anfrage"
+  besitz "$user" "$basis/anfrage"
+}
+
+# anfrage_lesen <datei>: Gibt das Repo aus der Anfrage aus.
+# Exit 1, wenn die Datei fehlt, ein Symlink oder keine reguläre Datei ist,
+# mehr als 200 Byte oder mehr als eine Zeile hat oder kein gültiges Repo
+# nennt. Den Inhalt einer ungültigen Anfrage gibt die Funktion nie aus.
+anfrage_lesen() {
+  local datei=$1 inhalt groesse
+  [[ -f $datei && ! -L $datei ]] || return 1
+  groesse=$(wc -c <"$datei" | tr -d ' ')
+  ((groesse <= 200)) || return 1
+  inhalt=$(head -c 200 "$datei")
+  [[ $inhalt != *$'\n'* ]] || return 1
+  repo_gueltig "$inhalt" || return 1
+  printf '%s\n' "$inhalt"
+}
+
+# schluessel_freigeben <user> <repo>: Legt den Schlüssel des Ziels von
+# <repo> nach $LAUF_DIR/<user>/ssh, dazu config mit genau einem Host und
+# known_hosts mit genau einer Zeile. Exit 1 ohne Freigabe, wenn das Repo
+# kein Ziel hat oder der Schlüssel fehlt.
+schluessel_freigeben() {
+  local user=$1 repo=$2 ssh="${LAUF_DIR}/$1/ssh" ziel zeile login key
+  if ! ziel=$(repo_ziel "$REPO_ZIELE" "$repo"); then
+    logger -t deploy-runner "Kein Ziel für ${repo} (${user}). Kein Schlüssel freigegeben." || true
+    return 1
+  fi
+  if ! zeile=$(ziel_zeile "$ZIELE_CONF" "$ziel") || [[ ! -f "${ZIELE_DIR}/ziel-${ziel}" ]]; then
+    logger -t deploy-runner "Ziel ${ziel} oder sein Schlüssel fehlt (${repo}, ${user})." || true
+    return 1
+  fi
+  IFS='|' read -r _ login key _ <<<"$zeile"
+  install -m 0600 "${ZIELE_DIR}/ziel-${ziel}" "$ssh/ziel-${ziel}"
+  besitz "$user" "$ssh/ziel-${ziel}"
+  printf '%s ssh-ed25519 %s\n' "${login#*@}" "$key" >"$ssh/known_hosts"
+  # ssh setzt ~ selbst ein. Die config gilt so für jeden Runner-User.
+  # shellcheck disable=SC2088
+  host_block "$ziel" "$login" "~/.ssh/ziel-${ziel}" "~/.ssh/known_hosts" >"$ssh/config"
+  chmod 0644 "$ssh/known_hosts" "$ssh/config"
+  logger -t deploy-runner "Schlüssel ${ziel} für ${repo} freigegeben (${user})." || true
+}
+
+# schluessel_entziehen <user>: Leert ssh/ und anfrage/ des Users.
+schluessel_entziehen() {
+  local basis="${LAUF_DIR}/$1" d
+  for d in "$basis/ssh" "$basis/anfrage"; do
+    [[ -d $d ]] && find "$d" -mindepth 1 -delete
+  done
+  return 0
+}
+
+# anfrage_warten <user> <pid>: Wartet, solange der Runner <pid> lebt, auf
+# die erste Anfrage des Hooks. Wertet genau diese aus und kehrt zurück.
+# Eine ungültige Anfrage gibt nichts frei. Der Hook weist den Job dann ab.
+anfrage_warten() {
+  local user=$1 pid=$2 datei="${LAUF_DIR}/$1/anfrage/repo" repo
+  while kill -0 "$pid" 2>/dev/null; do
+    if [[ -e $datei || -L $datei ]]; then
+      if repo=$(anfrage_lesen "$datei"); then
+        schluessel_freigeben "$user" "$repo" || true
+      else
+        logger -t deploy-runner "Ungültige Anfrage von ${user}. Kein Schlüssel freigegeben." || true
+      fi
+      find "${LAUF_DIR}/${user}/anfrage" -mindepth 1 -delete
+      return 0
+    fi
+    sleep "$POLL"
+  done
+  return 0
+}
+
 main() {
+  if [[ ${1:-} == "aufraeumen" ]]; then
+    rolle_pruefen
+    reste_beenden "$RUNNER_USER"
+    schluessel_entziehen "$RUNNER_USER"
+    return 0
+  fi
+
   rolle_pruefen
   # shellcheck source=/dev/null
   source "$CONF_DIR/app.env"
@@ -114,11 +240,23 @@ main() {
   # Ohne 0700 liest der andere Runner-User .credentials und .credentials_rsaparams.
   chmod 0700 "$RUN_DIR"
 
+  reste_beenden "$RUNNER_USER"
+  laufzeit_vorbereiten "$RUNNER_USER"
+
   echo "Runner ${name} wartet auf einen Job."
   cd "$RUN_DIR"
-  exec runuser -u "$RUNNER_USER" -- env -i HOME="/home/${RUNNER_USER}" USER="$RUNNER_USER" \
+  local pid rc=0
+  runuser -u "$RUNNER_USER" -- env -i HOME="/home/${RUNNER_USER}" USER="$RUNNER_USER" \
     PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 \
-    ./run.sh --jitconfig "$jit"
+    ./run.sh --jitconfig "$jit" &
+  pid=$!
+  unset jit
+  anfrage_warten "$RUNNER_USER" "$pid"
+  wait "$pid" || rc=$?
+
+  reste_beenden "$RUNNER_USER"
+  schluessel_entziehen "$RUNNER_USER"
+  return "$rc"
 }
 
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then

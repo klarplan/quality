@@ -28,7 +28,7 @@
 
 set -euo pipefail
 
-# shellcheck source=schluessel-lib.sh
+# shellcheck source=/dev/null
 source "$(dirname "${BASH_SOURCE[0]}")/schluessel-lib.sh"
 
 CONF=${1:-/opt/deploy-runner/ziele.conf}
