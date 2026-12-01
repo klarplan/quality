@@ -37,6 +37,11 @@ if aktion == "config":
     print(re.sub(r"\$\{([A-Z_][A-Z0-9_]*)\}", lambda m: wert(m.group(1)), text))
     sys.exit(0)
 services = json.loads(text)["services"]
+if aktion == "deps":
+    for name in dienste:
+        for d in services[name].get("depends_on", []):
+            print(d)
+    sys.exit(0)
 for name in dienste or services:
     image = services[name]["image"]
     m = re.fullmatch(r"(.*)@\$\{([A-Z_][A-Z0-9_]*)\}", image)
@@ -61,13 +66,29 @@ if [ "$1" = compose ]; then
         in_registry "$d" || { echo "manifest unknown: $d" >&2; exit 1; }
       done <<<"$zeilen" ;;
     up)
-      shift
-      zeilen="$(stack digests .env "$@")"
-      mkdir -p "$F/container"
-      while read -r s _ d; do
-        [ -n "$s" ] || continue
-        printf '%s\n' "$d" >"$F/container/$s"
-      done <<<"$zeilen" ;;
+      # up -d [--no-deps] [--no-recreate] <dienst…>. Ohne --no-deps nimmt up die
+      # Abhängigkeiten aus depends_on mit und erstellt sie neu, als wiche ihre
+      # Konfiguration ab. --no-recreate lässt jeden bestehenden Container stehen.
+      nodeps=0 norecreate=0
+      while [ "${1:-}" != "${1#-}" ]; do
+        case "$1" in
+          --no-deps) nodeps=1 ;;
+          --no-recreate) norecreate=1 ;;
+        esac
+        shift
+      done
+      mkdir -p "$F/container" "$F/erstellt"
+      ziele=("$@")
+      if [ "$nodeps" = 0 ]; then
+        while read -r dep; do [ -n "$dep" ] && ziele+=("$dep"); done < <(stack deps .env "$@")
+      fi
+      digests="$(stack digests .env "$@")"
+      for s in "${ziele[@]}"; do
+        if [ "$norecreate" = 1 ] && [ -f "$F/container/$s" ]; then continue; fi
+        d="$(awk -v s="$s" '$1 == s {print $3}' <<<"$digests")"
+        printf '%s\n' "${d:-ohne-digest}" >"$F/container/$s"
+        printf '%s\n' "$s" >>"$F/erstellt/$s"
+      done ;;
     ps) [ ! -f "$F/container/$2" ] || echo "$2" ;;
     *) echo "fake docker compose: $sub unbekannt" >&2; exit 1 ;;
   esac
