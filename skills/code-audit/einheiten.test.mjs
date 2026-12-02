@@ -255,8 +255,19 @@ test('kleines Delta: Zusatz-Blickwinkel bringen ihren Auftrag in die Checkliste'
 
 test('Schätzung = Agenten × tokens_je_agent', () => {
   const s = schaetze({ einheiten: 3, querschnitt: 2, stellen_teile: 3 }, 100)
-  // Leser 8, Skeptiker 8, Kritiker 1, Lücken bis 12, Nachrunde bis 4
-  assert.deepEqual(s, { agenten: 33, tokens: 3300, erwartet_agenten: 21, erwartet_tokens: 2100 })
+  // Leser 8, Skeptiker 8, Kritiker 1, Lücken bis 12, Nachrunde bis 10
+  assert.deepEqual(s, { agenten: 39, tokens: 3900, erwartet_agenten: 21, erwartet_tokens: 2100 })
+})
+
+test('Obergrenze zählt die Nachrunde jedes Blickwinkels', () => {
+  // Befund aus rankscan: 65 Agenten liefen, die Obergrenze war 57.
+  // Jeder Blickwinkel und jeder Stellen-Teil kann eine Nachrunde auslösen:
+  // ein Leser und ein Skeptiker.
+  const umfang = { einheiten: 10, querschnitt: 9, stellen_teile: 0 }
+  const s = schaetze(umfang, 1)
+  const leser = 19
+  const nachrundeMax = 2 * 9
+  assert.equal(s.agenten, 2 * leser + 1 + 12 + nachrundeMax)
 })
 
 test('Einheiten-Gruppen der Projektschicht gehen vor', () => {

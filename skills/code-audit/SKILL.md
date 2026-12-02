@@ -82,7 +82,7 @@ Lies `ausgelassen.txt` ganz. Steht dort Code oder Konfiguration mit falschem Gru
 **4. Kontingent nennen und OK abwarten.** Nenne dem User aus der Ausgabe von Schritt 3:
 
 - Einheiten, Querschnitt-Leser, Stellen-Teile,
-- die Schätzung ohne Lücken-Runde und die Obergrenze (Agenten und Tokens),
+- die Schätzung ohne Lücken-Runde und die Obergrenze mit sechs Lücken und jeder Nachrunde (Agenten und Tokens),
 - welches Abo den Lauf trägt, falls der User mehrere nutzt.
 
 Warte auf sein OK. Richtwerte: voller Lauf über 340 000 Zeilen 97 Agenten mit 22,6 Mio. Tokens; Lücken-Runde 28 Agenten mit 5,3 Mio.; Delta über rund 340 geänderte Zeilen 7 Agenten mit 0,8 Mio.
