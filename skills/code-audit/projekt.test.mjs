@@ -75,6 +75,16 @@ test('~ in ablage wird zum Home-Ordner', () => {
   assert.equal(ladeProjekt(root).ablage, path.join(os.homedir(), 'ablage', 'audits'))
 })
 
+test('bekannte_befunde: ~ wird zum Home-Ordner, relativ zur Repo-Wurzel', () => {
+  const root = leeresRepo()
+  schreibeKonfig(root, 'bekannte_befunde: [~/x.md, docs/y.md, /tmp/z.md]\n')
+  assert.deepEqual(ladeProjekt(root).bekannte_befunde, [
+    path.join(os.homedir(), 'x.md'),
+    path.join(root, 'docs', 'y.md'),
+    '/tmp/z.md',
+  ])
+})
+
 test('absolute ablage bleibt unverändert', () => {
   const root = leeresRepo()
   schreibeKonfig(root, 'ablage: /tmp/audits\n')

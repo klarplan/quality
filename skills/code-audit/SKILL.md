@@ -54,7 +54,7 @@ stellen: # Muster, deren Treffer einzeln gelesen werden müssen
       je_leser: 200,
       auftrag: 'Prüfe je Stelle den Mandanten-Filter …',
     }
-bekannte_befunde: [docs/audits/2026-12-02-code-audit-behebungsplan.md]
+bekannte_befunde: [docs/audits/2026-12-02-code-audit-behebungsplan.md] # relativ, absolut oder mit ~
 delta_querschnitt_ab: 3 # ab so vielen Einheiten eigene Querschnitt-Leser im Delta
 tokens_je_agent: 230000 # Richtwert der Schätzung
 ```

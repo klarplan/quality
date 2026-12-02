@@ -238,6 +238,21 @@ test('blickwinkel.aus und zusatz verändern die Auswahl', () => {
   assert.equal(keys.length, 9)
 })
 
+test('kleines Delta: Zusatz-Blickwinkel bringen ihren Auftrag in die Checkliste', () => {
+  const projekt = ladeProjekt(mkdtempSync(path.join(os.tmpdir(), 'code-audit-bw-')))
+  projekt.blickwinkel = {
+    aus: [],
+    zusatz: [{ key: 'mails', titel: 'Mails', auftrag: 'Lies jede Vorlage' }],
+  }
+  const { checkliste } = waehle(projekt, 'delta', 1)
+  assert.equal(checkliste.length, 10)
+  assert.equal(checkliste[9], 'Mails: Lies jede Vorlage')
+  assert.deepEqual(
+    checkliste.slice(0, 9),
+    STANDARD.map((b) => b.titel),
+  )
+})
+
 test('Schätzung = Agenten × tokens_je_agent', () => {
   const s = schaetze({ einheiten: 3, querschnitt: 2, stellen_teile: 3 }, 100)
   // Leser 8, Skeptiker 8, Kritiker 1, Lücken bis 12, Nachrunde bis 4
