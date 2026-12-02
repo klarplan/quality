@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
 import { STANDARD, waehle } from './blickwinkel.mjs'
-import { bereite, schaetze, schneide, teileStellen } from './einheiten.mjs'
+import { bereite, schaetze, schneide, teileEin, teileStellen } from './einheiten.mjs'
 import { ladeProjekt } from './projekt.mjs'
 
 /**
@@ -299,4 +299,59 @@ test('Delta: geänderte Tests liest eine eigene Einheit, im vollen Stand bleiben
   const voll = aus()
   bereite({ repo: root, aus: voll, projekt: ladeProjekt(root) })
   assert.equal(ausgelassen(voll).get('lib/a.test.mjs'), 'Test')
+})
+
+test('Delta: kleine Gruppen der Projektschicht teilen sich eine Einheit, Tests bleiben eigen', () => {
+  const root = repo({
+    'app/A/x.php': zeilen(3),
+    'app/B/y.php': zeilen(3),
+    'app/C/z.php': zeilen(3),
+    'lib/a.test.mjs': zeilen(3),
+  })
+  const basis = git(root, ['rev-parse', 'HEAD']).trim()
+  schreibe(root, {
+    'app/A/x.php': zeilen(4),
+    'app/B/y.php': zeilen(4),
+    'app/C/z.php': zeilen(4),
+    'lib/a.test.mjs': zeilen(4),
+  })
+  git(root, ['commit', '-qam', 'delta'])
+  const projekt = ladeProjekt(root)
+  projekt.gruppen = [
+    { name: 'a', pfade: ['app/A'], doku: 'doku-a' },
+    { name: 'b', pfade: ['app/B'], doku: '' },
+    { name: 'c', pfade: ['app/C'], doku: 'doku-c' },
+  ]
+  const plan = bereite({ repo: root, aus: aus(), projekt, delta: basis })
+  assert.deepEqual(
+    plan.einheiten.map((e) => [e.key, e.gruppe, e.doku, e.dateien]),
+    [
+      ['01-a-b-c', 'a, b, c', 'doku-a, doku-c', 3],
+      ['02-tests', 'tests', '', 1],
+    ],
+  )
+  const voll = bereite({ repo: root, aus: aus(), projekt })
+  assert.deepEqual(
+    voll.einheiten.map((e) => e.key),
+    ['01-a', '02-b', '03-c'],
+  )
+})
+
+test('zusammengelegte Einheit nennt gleiche Doku einmal', () => {
+  const d = (/** @type {string} */ pfad) => ({
+    pfad,
+    zeilen: 5,
+    status: /** @type {const} */ ('M'),
+  })
+  const teile = teileEin(
+    [
+      { name: 'a', doku: 'konto', dateien: [d('a.php')], fest: false },
+      { name: 'b', doku: 'konto', dateien: [d('b.php')], fest: false },
+    ],
+    100,
+  )
+  assert.deepEqual(
+    teile.map((t) => [t.namen, t.doku]),
+    [[['a', 'b'], 'konto']],
+  )
 })

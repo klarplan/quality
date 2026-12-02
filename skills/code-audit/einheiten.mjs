@@ -287,40 +287,47 @@ function gruppiere(dateien, projekt) {
 }
 
 /**
- * Schneidet jede Gruppe und fasst kleine Standard-Gruppen bis zur Grenze zusammen.
- * Gruppen der Projektschicht bleiben eigene Einheiten.
- * @param {{name: string, doku: string, dateien: Datei[], eigen: boolean}[]} gruppen
+ * Schneidet jede Gruppe und fasst kleine Gruppen bis zur Grenze zusammen.
+ * Eine Gruppe mit «fest» bleibt eine eigene Einheit.
+ * Eine zusammengelegte Einheit trägt die Namen und die Doku aller Gruppen.
+ * @param {{name: string, doku: string, dateien: Datei[], fest: boolean}[]} gruppen
  * @param {number} grenze
  * @returns {{namen: string[], doku: string, dateien: Datei[], teil: string}[]}
  */
 export function teileEin(gruppen, grenze) {
-  /** @type {{namen: string[], doku: string, dateien: Datei[], teil: string, offen: boolean}[]} */
+  /** @type {{namen: string[], doku: string[], dateien: Datei[], teil: string, offen: boolean}[]} */
   const aus = []
   for (const g of gruppen) {
     const teile = schneide(g.dateien, grenze)
     const summe = g.dateien.reduce((s, d) => s + d.zeilen, 0)
     const letzter = aus[aus.length - 1]
     if (
-      !g.eigen &&
+      !g.fest &&
       teile.length === 1 &&
       letzter?.offen &&
       letzter.dateien.reduce((s, d) => s + d.zeilen, 0) + summe <= grenze
     ) {
       letzter.namen.push(g.name)
+      if (g.doku && !letzter.doku.includes(g.doku)) letzter.doku.push(g.doku)
       letzter.dateien.push(...g.dateien)
       continue
     }
     teile.forEach((t, i) => {
       aus.push({
         namen: [g.name],
-        doku: g.doku,
+        doku: g.doku ? [g.doku] : [],
         dateien: [...t],
         teil: teile.length > 1 ? `-${i + 1}` : '',
-        offen: !g.eigen && teile.length === 1,
+        offen: !g.fest && teile.length === 1,
       })
     })
   }
-  return aus.map(({ namen, doku, dateien, teil }) => ({ namen, doku, dateien, teil }))
+  return aus.map(({ namen, doku, dateien, teil }) => ({
+    namen,
+    doku: doku.join(', '),
+    dateien,
+    teil,
+  }))
 }
 
 /**
@@ -499,8 +506,13 @@ export function bereite(o) {
 
   /** @type {Einheit[]} */
   const einheiten = []
-  const gruppen = gruppiere(lesen, o.projekt)
-  if (tests.length) gruppen.push({ name: 'tests', doku: '', dateien: tests, eigen: true })
+  // Im vollen Audit bleibt jede Gruppe der Projektschicht eine fachliche Einheit.
+  // Im Delta legt das Skript kleine Gruppen zusammen: Jede Einheit kostet Leser und Skeptiker.
+  const gruppen = gruppiere(lesen, o.projekt).map(({ eigen, ...g }) => ({
+    ...g,
+    fest: !basis && eigen,
+  }))
+  if (tests.length) gruppen.push({ name: 'tests', doku: '', dateien: tests, fest: true })
   for (const t of teileEin(gruppen, o.projekt.grenze_zeilen)) {
     const nr = String(einheiten.length + 1).padStart(2, '0')
     const name = t.namen.length > 4 ? [...t.namen.slice(0, 3), 'weitere'] : t.namen
