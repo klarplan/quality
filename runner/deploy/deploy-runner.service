@@ -26,7 +26,8 @@ PrivateIPC=yes
 NoNewPrivileges=yes
 # Kein System-Bus: Ein Job startet so über logind keinen Dienst ausserhalb
 # dieser Sandbox (Linger). Der Runner braucht den Bus nicht.
-InaccessiblePaths=/run/dbus/system_bus_socket
+# «-»: Fehlt der Socket beim Start, startet die Unit trotzdem.
+InaccessiblePaths=-/run/dbus/system_bus_socket
 TimeoutStopSec=60
 
 [Install]

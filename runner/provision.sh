@@ -210,7 +210,9 @@ echo "==> SSH nur mit Key"
 # yes. Ein Passwort hatte kein Konto, die Lücke war aber offen.
 # 00- vor dem Namen: sshd nimmt den ersten Wert, den es liest.
 # Reload statt Restart, und nur nach "sshd -t": Eine kaputte Konfiguration
-# sperrt sonst den Zugang. Den Test dazu enthält lib/runner-sshd.test.mjs.
+# sperrt sonst den Zugang. try-reload-or-restart lädt nur, wenn ssh.service
+# läuft. Unter ssh.socket ist der Dienst ohne Verbindung inaktiv; ein reload
+# scheiterte dann. Den Test dazu enthält lib/runner-sshd.test.mjs.
 install -d /etc/ssh/sshd_config.d
 cat >/etc/ssh/sshd_config.d/00-hardening.conf <<'EOF'
 PasswordAuthentication no
@@ -221,7 +223,7 @@ if ! sshd -t; then
   echo "sshd -t meldet einen Fehler. 00-hardening.conf ist wieder entfernt." >&2
   exit 1
 fi
-systemctl reload ssh
+systemctl try-reload-or-restart ssh
 
 echo "==> unattended-upgrades: noble-updates und nächtlicher Neustart"
 # Die Ubuntu-Vorgabe installiert nur das Release- und das Security-Pocket
