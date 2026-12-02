@@ -190,7 +190,9 @@ export function ladeProjekt(root) {
     p.toter_code_suchraum = alsTexte(roh.toter_code_suchraum, 'toter_code_suchraum')
   if ('einschluss' in roh) p.einschluss = alsTexte(roh.einschluss, 'einschluss')
   if ('bekannte_befunde' in roh)
-    p.bekannte_befunde = alsTexte(roh.bekannte_befunde, 'bekannte_befunde')
+    p.bekannte_befunde = alsTexte(roh.bekannte_befunde, 'bekannte_befunde').map((f) =>
+      absolut(f, root),
+    )
   if ('grenze_zeilen' in roh) p.grenze_zeilen = alsZahl(roh.grenze_zeilen, 'grenze_zeilen')
   if ('delta_querschnitt_ab' in roh)
     p.delta_querschnitt_ab = alsZahl(roh.delta_querschnitt_ab, 'delta_querschnitt_ab')
