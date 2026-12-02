@@ -87,14 +87,15 @@ Lies `ausgelassen.txt` ganz. Steht dort Code oder Konfiguration mit falschem Gru
 
 Warte auf sein OK. Richtwerte: voller Lauf über 340 000 Zeilen 97 Agenten mit 22,6 Mio. Tokens; Lücken-Runde 28 Agenten mit 5,3 Mio.; Delta über rund 340 geänderte Zeilen 7 Agenten mit 0,8 Mio.
 
-**5. Workflow starten.** Rufe das Workflow-Tool mit der Skriptdatei und dem Inhalt von `args.json` auf:
+**5. Workflow starten.** Kopiere das Skript in den Arbeitsordner: `cp <skill>/workflow-code-audit.js <aus>/`.
+Das Workflow-Tool lehnt einen `scriptPath` ausserhalb des Projekts ab. `<skill>` liegt meist ausserhalb, der Scratchpad nicht. Nimm darum immer die Kopie, auch beim Wiederanlauf.
+Rufe das Workflow-Tool mit der Kopie und dem Inhalt von `args.json` auf:
 
 ```
-Workflow({ scriptPath: "<skill>/workflow-code-audit.js", args: <Inhalt von <aus>/args.json> })
+Workflow({ scriptPath: "<aus>/workflow-code-audit.js", args: <Inhalt von <aus>/args.json> })
 ```
 
 - Übergib `args` als JSON-Objekt, nicht als Text.
-- Lehnt das Tool den Pfad ab, kopiere die Datei nach `<aus>/workflow-code-audit.js` und nimm immer diese Kopie, auch beim Wiederanlauf.
 - Schreib die `runId` aus der Antwort sofort nach `<aus>/lauf.json`: `{"runId": "…", "scriptPath": "…"}`.
 
 **Wiederanlauf.** Endet der Lauf am Nutzungslimit oder bricht er ab, starte ihn mit derselben Datei, denselben `args` und `resumeFromRunId` neu:
