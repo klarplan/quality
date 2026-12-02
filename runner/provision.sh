@@ -33,6 +33,11 @@ fi
 
 echo "==> Basispakete"
 export DEBIAN_FRONTEND=noninteractive
+# Die PPA ondrej/php ist eingefroren, und apt-get update endet mit ihr mit
+# 100. Darum fällt ihre Quelle vor dem ersten Update weg. Der Schritt PHP
+# legt danach die Quelle packages.sury.org an.
+rm -f /etc/apt/sources.list.d/ondrej-ubuntu-php-*.list \
+  /etc/apt/sources.list.d/ondrej-ubuntu-php-*.sources
 apt-get update -qq
 # Das Paket shellcheck ist auf GitHub-Hosted-Runnern vorinstalliert, hier nicht. Der
 # mautic-Workflow ruft es direkt auf und scheitert sonst am fehlenden Befehl.
@@ -61,7 +66,21 @@ https://download.docker.com/linux/ubuntu ${CODENAME} stable" \
 fi
 
 echo "==> PHP 8.3 + 8.4 + 8.5"
-add-apt-repository -y ppa:ondrej/php >/dev/null
+# Quelle ist packages.sury.org. Die PPA ondrej/php ist seit dem 20.11.2026
+# eingefroren. Ihr Release trägt ein neues Label, und apt-get update endet
+# dort mit 100. Die Schritte folgen https://packages.sury.org/php/README.txt.
+# Der Keyring kommt als Paket, damit ein Schlüsselwechsel über apt kommt.
+curl -fsSL -o /tmp/debsuryorg-archive-keyring.deb \
+  https://packages.sury.org/debsuryorg-archive-keyring.deb
+dpkg -i /tmp/debsuryorg-archive-keyring.deb >/dev/null
+rm -f /tmp/debsuryorg-archive-keyring.deb
+cat >/etc/apt/sources.list.d/php.sources <<EOF
+Types: deb
+URIs: https://packages.sury.org/php/
+Suites: ${CODENAME}
+Components: main
+Signed-By: /usr/share/keyrings/debsuryorg-archive-keyring.gpg
+EOF
 apt-get update -qq
 # Extensions aus den Quality-Workflows (pdo_pgsql steckt im pgsql-Paket).
 # xml und curl dazu: composer und Laravel brauchen beide.
@@ -231,7 +250,7 @@ echo "==> unattended-upgrades: noble-updates und nächtlicher Neustart"
 # Tagen auf den Neustart. Eine eigene Datei statt 50unattended-upgrades:
 # ein Update des Pakets überschreibt sie nicht. Listen in apt.conf.d werden
 # zusammengeführt, die Origins der Vorgabe bleiben also erhalten.
-# Docker, die PPA ondrej/php, gh und pgdg bleiben Handarbeit.
+# Docker, PHP von packages.sury.org, gh und pgdg bleiben Handarbeit.
 # Der Neustart um 03:00 bricht einen Job ab, der gerade läuft. Die
 # Runner-Dienste starten danach von selbst.
 cat >/etc/apt/apt.conf.d/52unattended-upgrades-local <<'EOF'
