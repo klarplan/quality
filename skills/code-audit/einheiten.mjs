@@ -216,19 +216,21 @@ export function teileStellen(treffer, jeLeser) {
 }
 
 /**
- * Schätzt Agenten und Tokens als Obergrenze.
- * Leser = Einheiten + Querschnitt + Stellen-Teile; je Leser ein Skeptiker;
- * ein Kritiker; bis zu sechs Lücken mit Skeptiker; Nachrunde bis zwei Agenten je zwei Stellen-Teile.
+ * Schätzt Agenten und Tokens.
+ * Leser = Einheiten + Querschnitt + Stellen-Teile; je Leser ein Skeptiker; ein Kritiker.
+ * Jeder Blickwinkel und jeder Stellen-Teil kann eine Nachrunde auslösen: ein Leser und ein Skeptiker.
+ * «erwartet» rechnet ohne Lücken-Runde und mit einer Nachrunde je zwei Stellen-Teile.
+ * «agenten» und «tokens» sind die Obergrenze: sechs Lücken mit Skeptiker und jede mögliche Nachrunde.
  * @param {{einheiten: number, querschnitt: number, stellen_teile: number}} umfang
  * @param {number} tokensJeAgent
- * «erwartet» rechnet ohne Lücken-Runde, «agenten» und «tokens» sind die Obergrenze.
  * @returns {{agenten: number, tokens: number, erwartet_agenten: number, erwartet_tokens: number}}
  */
 export function schaetze(umfang, tokensJeAgent) {
   const leser = umfang.einheiten + umfang.querschnitt + umfang.stellen_teile
   const nachrunde = 2 * Math.ceil(umfang.stellen_teile / 2)
+  const nachrundeMax = 2 * (umfang.querschnitt + umfang.stellen_teile)
   const erwartet = 2 * leser + 1 + nachrunde
-  const agenten = erwartet + 12
+  const agenten = 2 * leser + 1 + 12 + nachrundeMax
   return {
     agenten,
     tokens: agenten * tokensJeAgent,
@@ -644,7 +646,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       `Ausgelassen: ${plan.ausgelassen} Dateien (ausgelassen.txt)`,
       `Querschnitt-Leser: ${plan.querschnitt.length}, Stellen-Teile: ${plan.stellen.length}`,
       `Schätzung ohne Lücken-Runde: ${plan.erwartet_agenten} Agenten, ${z(plan.erwartet_tokens)} Tokens`,
-      `Obergrenze mit sechs Lücken: ${plan.agenten} Agenten, ${z(plan.tokens)} Tokens`,
+      `Obergrenze mit sechs Lücken und jeder Nachrunde: ${plan.agenten} Agenten, ${z(plan.tokens)} Tokens`,
       '',
     ].join('\n'),
   )

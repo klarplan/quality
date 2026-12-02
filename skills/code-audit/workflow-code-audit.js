@@ -283,12 +283,18 @@ const ohneErgebnis = []
 function summarize(key, titel, r, v) {
   const urteile = {}
   for (const x of (v && v.urteile) || []) urteile[x.id] = x
+  // Der Skeptiker stuft einen Befund hoch oder mittel auf tief ab: er fällt aus
+  // befunde, die Kurzfassung zählt ihn aber.
+  let abgestuft = 0
   for (const b of r.befunde) {
     if (b.schwere === 'tief') continue
     const u = urteile[b.id]
     if (u && u.urteil === 'widerlegt') continue
     const schwere = u ? u.schwere_neu : b.schwere
-    if (schwere === 'tief') continue
+    if (schwere === 'tief') {
+      abgestuft++
+      continue
+    }
     befunde.push({
       einheit: key,
       id: b.id,
@@ -310,6 +316,7 @@ function summarize(key, titel, r, v) {
     befunde: r.befunde.length,
     tief: r.befunde.filter((b) => b.schwere === 'tief').length,
     widerlegt: Object.values(urteile).filter((x) => x.urteil === 'widerlegt').length,
+    abgestuft,
     abdeckung: r.abdeckung,
     bericht: v ? v.bericht_datei : null,
   })
@@ -424,4 +431,29 @@ await pipeline(
   (it) => strang(it, 'Lücken'),
 )
 
-return { summary, befunde, luecken: alleLuecken, ohne_ergebnis: ohneErgebnis }
+// Melden zwei Leser dieselbe Stelle mit derselben Kategorie, bleibt ein Befund.
+// Sonst zählen Behebungsplan und Quote der Stichprobe ihn doppelt.
+const RANG = { hoch: 2, mittel: 1, tief: 0 }
+const erster = new Map()
+const einzeln = []
+for (const b of befunde) {
+  const schluessel = `${b.kat}|${String(b.ort).trim()}`
+  const da = erster.get(schluessel)
+  if (!da) {
+    erster.set(schluessel, b)
+    einzeln.push(b)
+    continue
+  }
+  if ((RANG[b.schwere] ?? 0) > (RANG[da.schwere] ?? 0)) da.schwere = b.schwere
+  da.auch = [...(da.auch || []), `${b.einheit}/${b.id}`]
+}
+const zusammengelegt = befunde.length - einzeln.length
+if (zusammengelegt) log(`${zusammengelegt} doppelt gemeldete Befunde zusammengelegt`)
+
+return {
+  summary,
+  befunde: einzeln,
+  zusammengelegt,
+  luecken: alleLuecken,
+  ohne_ergebnis: ohneErgebnis,
+}

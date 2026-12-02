@@ -137,6 +137,74 @@ test('widerlegter Befund fehlt in befunde, bestätigter bleibt', async () => {
   assert.equal(ergebnis.summary[0].tief, 1)
 })
 
+test('Skeptiker stuft auf tief ab: summary zählt abgestuft', async () => {
+  const { ergebnis } = await lauf(ARGS, (_p, o) => {
+    if (o.label === 'lesen:01-app')
+      return leser({}, [
+        { id: 'F1', schwere: 'mittel' },
+        { id: 'F2', schwere: 'mittel' },
+      ])
+    if (o.label === 'pruefen:01-app')
+      return {
+        bericht_datei: '/s/einheiten/01-app.md',
+        urteile: [
+          { id: 'F1', urteil: 'bestaetigt', schwere_neu: 'tief', begruendung: 'klein' },
+          { id: 'F2', urteil: 'bestaetigt', schwere_neu: 'mittel', begruendung: 'hält' },
+        ],
+      }
+    return { luecken: [] }
+  })
+  assert.equal(ergebnis.befunde.length, 1)
+  assert.equal(ergebnis.summary[0].abgestuft, 1)
+})
+
+// Befund aus rankscan vom 02.12.2026: Zwei Leser meldeten dieselbe Stelle.
+// Behebungsplan und Quote der Stichprobe zählten sie doppelt.
+test('zwei Leser melden dieselbe Stelle: ein Befund, auch nennt den zweiten', async () => {
+  const args = {
+    ...ARGS,
+    querschnitt: [{ key: 'fehler', titel: 'Fehlerpfade', auftrag: 'Prüfe.' }],
+  }
+  /** @param {string} id @param {string} schwere @param {string} kategorie @param {string} ort */
+  const b = (id, schwere, kategorie, ort) => ({
+    id,
+    schwere,
+    kategorie,
+    ort,
+    befund: 'x',
+    beleg: 'y',
+    stand: 'belegt',
+    vorschlag: 'z',
+    kleiner_fix: true,
+  })
+  const { ergebnis } = await lauf(args, (_p, o) => {
+    if (o.label === 'lesen:01-app')
+      return { ...leser(), befunde: [b('F1', 'mittel', 'F', 'app/a.php:148')] }
+    if (o.label === 'lesen:q-fehler')
+      return {
+        ...leser(),
+        befunde: [b('F1', 'hoch', 'F', ' app/a.php:148 '), b('F2', 'mittel', 'S', 'app/a.php:148')],
+      }
+    if (o.label?.startsWith('pruefen:')) return { bericht_datei: 'x', urteile: [] }
+    return { luecken: [] }
+  })
+  assert.deepEqual(
+    ergebnis.befunde.map(
+      (/** @type {{einheit: string, id: string, schwere: string, auch?: string[]}} */ x) => [
+        x.einheit,
+        x.id,
+        x.schwere,
+        x.auch ?? [],
+      ],
+    ),
+    [
+      ['01-app', 'F1', 'hoch', ['q-fehler/F1']],
+      ['q-fehler', 'F2', 'mittel', []],
+    ],
+  )
+  assert.equal(ergebnis.zusammengelegt, 1)
+})
+
 test('Stellen-Leser mit offenen Stellen löst Nachrunde aus', async () => {
   const args = {
     ...ARGS,

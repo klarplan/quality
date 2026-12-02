@@ -4,6 +4,9 @@
  * Befund 4 aus dem Audit vom 14.11.2026: `Quality-Exception: <Grund>` galt für
  * jeden Fund des Bereichs. Ein Trailer für eine Lockfile-Änderung entschuldigte
  * damit auch eine Suppression im selben Bereich.
+ *
+ * Befund aus rankscan vom 02.12.2026: Der Trailer ohne Regel liess weiter jeden
+ * Treffer durch. Seither zählt er nicht mehr; der Check nennt die Form mit Regel.
  */
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -32,10 +35,19 @@ test('ein Trailer nennt mehrere Regeln mit Komma', () => {
   )
 })
 
-test('ein Trailer ohne Regel gilt weiter für alle Regeln', () => {
-  assert.deepEqual(tamper.findExceptions(['Quality-Exception: Ticket #1']), [
-    { rules: null, reason: 'Ticket #1' },
-  ])
+test('ein Trailer ohne Regel ist keine Ausnahme', () => {
+  assert.deepEqual(tamper.findExceptions(['Quality-Exception: Ticket #1']), [])
+})
+
+test('findUnboundTrailers nennt die Gründe der Trailer ohne Regel', () => {
+  assert.deepEqual(
+    tamper.findUnboundTrailers([
+      'Quality-Exception: Ticket #1',
+      'Quality-Exception(test.skipped): Ticket #2',
+      'Quality-Exception:',
+    ]),
+    ['Ticket #1'],
+  )
 })
 
 test('ein Trailer ohne Grund oder mit leerer Regelliste zählt nicht', () => {
@@ -58,10 +70,9 @@ test('exceptionFor: die Regel passt genau oder als Familie vor dem Punkt', () =>
   assert.equal(tamper.exceptionFor('dependency.changed', exceptions), null)
 })
 
-test('findException liefert weiter den ersten Grund, auch bei einem Trailer mit Regel', () => {
-  // scripts/gate.sh von resplan ruft diese Funktion auf.
+test('findException liefert den ersten Grund eines Trailers mit Regel', () => {
   assert.equal(tamper.findException(['Quality-Exception(test.skipped): Ticket #1']), 'Ticket #1')
-  assert.equal(tamper.findException(['Quality-Exception: Ticket #2']), 'Ticket #2')
+  assert.equal(tamper.findException(['Quality-Exception: Ticket #2']), null)
   assert.equal(tamper.findException(['kein Trailer']), null)
 })
 
@@ -108,6 +119,26 @@ test('echter Diff: ein Trailer für beide Regeln macht den Check grün', () => {
   assert.equal(exitWith('Quality-Exception(dependency.changed, suppression): Ticket #1'), 0)
 })
 
-test('echter Diff: ein Trailer ohne Regel macht den Check weiter grün', () => {
-  assert.equal(exitWith('Quality-Exception: Ticket #1'), 0)
+test('echter Diff: ein Trailer ohne Regel macht den Check nicht grün', () => {
+  assert.equal(exitWith('Quality-Exception: Ticket #1'), 1)
+})
+
+test('echter Diff: der Check nennt den Trailer ohne Regel und die Form mit Regel', () => {
+  const root = lockfileAndSuppression('Quality-Exception: Ticket #1')
+  /** @type {string[]} */
+  const out = []
+  const write = process.stdout.write
+  process.stdout.write = /** @type {typeof write} */ (
+    (/** @type {string} */ s) => (out.push(String(s)), true)
+  )
+  try {
+    assert.equal(runTamper({ root, base: 'HEAD~1' }), 1)
+  } finally {
+    process.stdout.write = write
+    rmSync(root, { recursive: true, force: true })
+  }
+  const text = out.join('')
+  assert.match(text, /Trailer ohne Regel zählt nicht/)
+  assert.match(text, /„Ticket #1"/)
+  assert.match(text, /Quality-Exception\(dependency\.changed, suppression\.typescript\)/)
 })

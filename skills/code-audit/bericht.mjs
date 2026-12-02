@@ -8,11 +8,11 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 /**
- * @typedef {{einheit: string, id: string, kat: string, schwere: string, ort: string, befund: string, beleg: string, vorschlag: string, kleiner_fix: boolean, stand?: string, urteil: string, gegen: string}} Befund
+ * @typedef {{einheit: string, id: string, kat: string, schwere: string, ort: string, befund: string, beleg: string, vorschlag: string, kleiner_fix: boolean, stand?: string, urteil: string, gegen: string, auch?: string[]}} Befund
  * @typedef {{ganz_gelesen: number, nur_suchmuster: number, stellen_gesamt?: number, stellen_an_quelle_geprueft?: number, nicht_geprueft: string}} Abdeckung
- * @typedef {{einheit: string, titel: string, befunde: number, tief: number, widerlegt: number, abdeckung: Abdeckung, bericht: string | null}} Zeile
+ * @typedef {{einheit: string, titel: string, befunde: number, tief: number, widerlegt: number, abgestuft?: number, abdeckung: Abdeckung, bericht: string | null}} Zeile
  * @typedef {{key: string, auftrag: string, grund: string}} Luecke
- * @typedef {{summary: Zeile[], befunde: Befund[], luecken: Luecke[], ohne_ergebnis: string[]}} Ergebnis
+ * @typedef {{summary: Zeile[], befunde: Befund[], zusammengelegt?: number, luecken: Luecke[], ohne_ergebnis: string[]}} Ergebnis
  * @typedef {{modus: string, projekt_name: string, basis: string | null, kopf: string, dateien: number, zeilen: number, einheiten: unknown[], querschnitt: unknown[], stellen: unknown[], ausgelassen: number}} PlanKurz
  * @typedef {{key: string, titel: string, prioritaet: string, befunde: number[], text: string, testweg: string}} Paket
  * @typedef {{index: number, test: string, ergebnis: 'haelt' | 'widerlegt'}} Probe
@@ -108,6 +108,9 @@ export function baueBericht(o) {
   const gesamt = e.summary.reduce((s, z) => s + z.befunde, 0)
   const tief = e.summary.reduce((s, z) => s + z.tief, 0)
   const widerlegt = e.summary.reduce((s, z) => s + z.widerlegt, 0)
+  // Ältere ergebnis.json kennen abgestuft und zusammengelegt noch nicht.
+  const abgestuft = e.summary.reduce((s, z) => s + (z.abgestuft ?? 0), 0)
+  const zusammengelegt = e.zusammengelegt ?? 0
   const hoch = e.befunde.filter((b) => b.schwere === 'hoch').length
   const mittel = e.befunde.filter((b) => b.schwere === 'mittel').length
   const zahl = (/** @type {(z: Zeile) => boolean} */ f) => e.summary.filter(f).length
@@ -126,7 +129,7 @@ export function baueBericht(o) {
     '',
     '<!-- Schreibt der Worker: Urteil im ersten Satz, dann die Muster hinter den Befunden. -->',
     '',
-    `Zahlen: ${gesamt} Befunde, davon ${hoch} hoch und ${mittel} mittel nach Gegenprüfung, ${tief} tief (ohne Gegenprüfung), ${widerlegt} widerlegt.`,
+    `Zahlen: ${gesamt} Befunde, davon ${hoch} hoch und ${mittel} mittel nach Gegenprüfung, ${tief} tief (ohne Gegenprüfung), ${abgestuft} bei der Gegenprüfung auf tief abgestuft, ${widerlegt} widerlegt, ${zusammengelegt} doppelt gemeldet und zusammengelegt.`,
     q.gesamt
       ? `Stichprobe mit rotem Test: ${q.haelt} von ${q.gesamt} hielten, ${q.widerlegt} widerlegt.`
       : 'Keine Stichprobe mit rotem Test.',
@@ -148,8 +151,8 @@ export function baueBericht(o) {
     '',
     'Zahlen je Leser. «Ganz gelesen», «nur Suchmuster» und «Stellen» sind Angaben des Lesers.',
     '',
-    '| Leser | Befunde | davon tief | widerlegt | ganz gelesen | nur Suchmuster | Stellen |',
-    '|---|---|---|---|---|---|---|',
+    '| Leser | Befunde | davon tief | abgestuft | widerlegt | ganz gelesen | nur Suchmuster | Stellen |',
+    '|---|---|---|---|---|---|---|---|',
   )
   for (const z of [...e.summary].sort((a, b) => (a.einheit < b.einheit ? -1 : 1))) {
     const a = z.abdeckung
@@ -157,7 +160,7 @@ export function baueBericht(o) {
       ? `${a.stellen_an_quelle_geprueft ?? 0} / ${a.stellen_gesamt}`
       : '–'
     L.push(
-      `| ${z.einheit} | ${z.befunde} | ${z.tief} | ${z.widerlegt} | ${a.ganz_gelesen} | ${a.nur_suchmuster} | ${stellen} |`,
+      `| ${z.einheit} | ${z.befunde} | ${z.tief} | ${z.abgestuft ?? 0} | ${z.widerlegt} | ${a.ganz_gelesen} | ${a.nur_suchmuster} | ${stellen} |`,
     )
   }
 
@@ -175,7 +178,7 @@ export function baueBericht(o) {
     for (const i of p.befunde) {
       const b = /** @type {Befund} */ (e.befunde[i])
       L.push(
-        `| ${nr.get(i)} | ${b.kat} | ${b.schwere} | \`${b.ort}\` | ${esc(ersterSatz(b.befund))} | ${b.urteil} |`,
+        `| ${nr.get(i)} | ${b.kat} | ${b.schwere} | \`${b.ort}\`${b.auch?.length ? ` (auch ${b.auch.join(', ')})` : ''} | ${esc(ersterSatz(b.befund))} | ${b.urteil} |`,
       )
     }
     L.push('')

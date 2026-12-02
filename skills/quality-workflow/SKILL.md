@@ -67,7 +67,7 @@ beim Push auf `main`.
   Linter- und Formatter-Konfiguration, CI-Workflows und Hook-Einstellungen
   ändert der Mensch, nicht du. `quality.yml` SCHÄRFEN darfst du dagegen,
   siehe unten.
-- **Den Ausnahme-Trailer setzt du nie selbst.** `Quality-Exception:` ist
+- **Den Ausnahme-Trailer setzt du nie selbst.** `Quality-Exception(<regel>):` ist
   ausdrücklich Menschen vorbehalten. Der Trailer existiert, damit eine bewusste
   Ausnahme sichtbar wird — wenn du ihn selbst setzt, ist er wertlos.
 - **Keine Abhängigkeit ohne Auftrag.** Neue Pakete brauchen eine Begründung
@@ -96,7 +96,7 @@ Drei Dinge dazu:
   vorgesehene Weg. Das Kommando kann konstruktionsbedingt nur schrumpfen.
 - **Du brauchst dafür keine Ausnahme.** Der Tamper-Check bewertet eine
   Baseline-Änderung nach ihrer Richtung: entfernt sie nur, ist sie kein Fund.
-  `Quality-Exception:` bleibt trotzdem Menschen vorbehalten — du brauchst es
+  `Quality-Exception(<regel>):` bleibt trotzdem Menschen vorbehalten — du brauchst es
   hier einfach nicht mehr.
 
 Meldet das Kommando eine unerfüllte Ausnahme AUSSERHALB der Baseline, steht sie
