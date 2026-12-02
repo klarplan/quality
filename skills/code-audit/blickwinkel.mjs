@@ -65,18 +65,25 @@ export const STANDARD = [
 /**
  * Wählt die Querschnitt-Leser. Im kleinen Delta laufen keine eigenen Leser;
  * dann stehen die Blickwinkel als Pflicht-Checkliste im Prompt jedes Lesers.
+ * Ein Standard-Blickwinkel steht dort nur mit Titel. Ein Zusatz-Blickwinkel
+ * des Projekts steht mit Titel und Auftrag, weil der Leser ihn sonst nicht kennt.
  * @param {Projekt} projekt
  * @param {'voll' | 'delta'} modus
  * @param {number} anzahlEinheiten
  * @returns {{querschnitt: Blickwinkel[], checkliste: string[]}}
  */
 export function waehle(projekt, modus, anzahlEinheiten) {
-  const liste = [
-    ...STANDARD.filter((b) => !projekt.blickwinkel.aus.includes(b.key)),
-    ...projekt.blickwinkel.zusatz,
-  ]
+  const standard = STANDARD.filter((b) => !projekt.blickwinkel.aus.includes(b.key))
+  const zusatz = projekt.blickwinkel.zusatz
   if (modus === 'delta' && anzahlEinheiten < projekt.delta_querschnitt_ab) {
-    return { querschnitt: [], checkliste: liste.map((b) => b.titel) }
+    return {
+      querschnitt: [],
+      checkliste: [
+        ...standard.map((b) => b.titel),
+        ...zusatz.map((b) => `${b.titel}: ${b.auftrag}`),
+      ],
+    }
   }
+  const liste = [...standard, ...zusatz]
   return { querschnitt: liste, checkliste: [] }
 }
