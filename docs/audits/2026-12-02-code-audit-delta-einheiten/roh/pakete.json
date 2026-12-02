@@ -1,0 +1,10 @@
+[
+  {
+    "key": "P1",
+    "titel": "Test schützt den Abbruch vor dem API-Aufruf nicht",
+    "prioritaet": "mittel",
+    "befunde": [0],
+    "text": "Der neue Test für den Abbruch in main bleibt auch ohne den Schutz grün. Den Exit 1 liefert die fehlende app.env.",
+    "testweg": "Mutation: Aufruf von reste_beenden in runner-loop.sh entfernen; der Test muss danach rot sein."
+  }
+]

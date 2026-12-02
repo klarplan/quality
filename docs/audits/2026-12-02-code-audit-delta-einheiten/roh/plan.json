@@ -1,0 +1,37 @@
+{
+  "modus": "delta",
+  "repo": "/Users/agentmini/projects/quality-worktrees/quality-skill-code-audit-audit-mit-workflow-als-",
+  "projekt_name": "quality",
+  "basis": "7205aa762ee3640948fa265e03532bdc66a8d7bb",
+  "kopf": "292cee2aadea82c440aa29454e8dfe18b31081c3",
+  "dateien": 7,
+  "zeilen": 633,
+  "einheiten": [
+    {
+      "key": "01-runner",
+      "liste": "/private/tmp/claude-501/-Users-agentmini-projects-quality-worktrees-quality-skill-code-audit-audit-mit-workflow-als-/39099bf7-5a58-409f-a353-6da6f94c317a/scratchpad/audit/units/01-runner.txt",
+      "dateien": 7,
+      "zeilen": 633,
+      "doku": "",
+      "gruppe": "runner"
+    }
+  ],
+  "querschnitt": [],
+  "checkliste": [
+    "Zugriff, Autorisierung und Mandantentrennung",
+    "Nebenläufigkeit, Jobs und Scheduler",
+    "Abfragen, Indizes und Performance",
+    "Kosten, Tarife und Kontingente",
+    "Eingaben, Ausgaben und externe Aufrufe",
+    "Zeitzonen und Datumsgrenzen",
+    "Fehlerbehandlung und Logging",
+    "Datenschutz, Löschung und Aufbewahrung",
+    "Testqualität (Muster, nicht jede Datei)"
+  ],
+  "stellen": [],
+  "ausgelassen": 4,
+  "agenten": 15,
+  "tokens": 3450000,
+  "erwartet_agenten": 3,
+  "erwartet_tokens": 690000
+}
