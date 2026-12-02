@@ -74,6 +74,7 @@ Ohne Befehle in der Projektschicht entsteht ein leerer Index.
 
 **3. Einheiten schneiden.** `node <skill>/einheiten.mjs --repo <repo> --aus <aus> [--delta <basis>]`.
 Das Skript schreibt `units/`, `ausgelassen.txt`, `stellen/`, `plan.json` und `args.json`.
+Im Delta liest eine eigene Einheit `tests` die geänderten Tests (Grund «Test»). Im vollen Audit prüft sie der Blickwinkel Testqualität über Muster.
 Lies `ausgelassen.txt` ganz. Steht dort Code oder Konfiguration mit falschem Grund, korrigiere die Projektschicht und schneide neu.
 
 **4. Kontingent nennen und OK abwarten.** Nenne dem User aus der Ausgabe von Schritt 3:

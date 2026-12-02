@@ -274,3 +274,29 @@ test('kleine Standard-Gruppen teilen sich eine Einheit bis zur Grenze', () => {
     [['01-app-bin-lib-wurzel', 4]],
   )
 })
+
+test('Delta: geänderte Tests liest eine eigene Einheit, im vollen Stand bleiben sie ausgelassen', () => {
+  const root = repo({
+    'lib/a.mjs': zeilen(5),
+    'lib/a.test.mjs': zeilen(5),
+    'tests/fixtures/x.json': '{}\n',
+  })
+  const basis = git(root, ['rev-parse', 'HEAD']).trim()
+  schreibe(root, {
+    'lib/a.mjs': zeilen(6),
+    'lib/a.test.mjs': zeilen(7),
+    'tests/fixtures/x.json': '{"a":1}\n',
+  })
+  git(root, ['commit', '-qam', 'delta'])
+  const dir = aus()
+  const plan = bereite({ repo: root, aus: dir, projekt: ladeProjekt(root), delta: basis })
+  assert.deepEqual(
+    plan.einheiten.map((e) => e.key),
+    ['01-lib', '02-tests'],
+  )
+  assert.deepEqual(pfadeDerEinheiten(dir), ['lib/a.mjs', 'lib/a.test.mjs'])
+  assert.equal(ausgelassen(dir).get('tests/fixtures/x.json'), 'Testdaten')
+  const voll = aus()
+  bereite({ repo: root, aus: voll, projekt: ladeProjekt(root) })
+  assert.equal(ausgelassen(voll).get('lib/a.test.mjs'), 'Test')
+})

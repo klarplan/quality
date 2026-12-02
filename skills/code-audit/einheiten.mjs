@@ -461,9 +461,22 @@ export function bereite(o) {
   const lesen = []
   /** @type {{pfad: string, grund: string}[]} */
   const ausgelassen = []
+  // Im Delta liest eine eigene Einheit die geänderten Tests: Sonst prüft niemand,
+  // ob die neuen Tests das neue Verhalten wirklich festhalten.
+  /** @type {Datei[]} */
+  const tests = []
   for (const k of kandidaten) {
     const inhalt = blobs.get(k.pfad)
     const grund = grundFuerAuslassen(k.pfad, inhalt, o.projekt)
+    if (basis && grund === 'Test' && inhalt !== undefined) {
+      const voll = zaehleZeilen(inhalt)
+      tests.push({
+        pfad: k.pfad,
+        zeilen: k.status === 'A' ? voll : Math.min(voll, 3 * k.aenderung + 40),
+        status: k.status,
+      })
+      continue
+    }
     if (grund !== null || inhalt === undefined) {
       ausgelassen.push({ pfad: k.pfad, grund: grund ?? 'kein Blob' })
       continue
@@ -473,7 +486,9 @@ export function bereite(o) {
       k.status === 'M' || k.status === 'R' ? Math.min(voll, 3 * k.aenderung + 40) : voll
     lesen.push({ pfad: k.pfad, zeilen, status: k.status })
   }
-  const zugeordnet = new Set([...lesen.map((d) => d.pfad), ...ausgelassen.map((a) => a.pfad)])
+  const zugeordnet = new Set(
+    [...lesen, ...tests].map((d) => d.pfad).concat(ausgelassen.map((a) => a.pfad)),
+  )
   const fehlt = kandidaten.filter((k) => !zugeordnet.has(k.pfad))
   if (fehlt.length)
     throw new Error(`Abdeckung unvollständig: ${fehlt.map((k) => k.pfad).join(', ')}`)
@@ -484,7 +499,9 @@ export function bereite(o) {
 
   /** @type {Einheit[]} */
   const einheiten = []
-  for (const t of teileEin(gruppiere(lesen, o.projekt), o.projekt.grenze_zeilen)) {
+  const gruppen = gruppiere(lesen, o.projekt)
+  if (tests.length) gruppen.push({ name: 'tests', doku: '', dateien: tests, eigen: true })
+  for (const t of teileEin(gruppen, o.projekt.grenze_zeilen)) {
     const nr = String(einheiten.length + 1).padStart(2, '0')
     const name = t.namen.length > 4 ? [...t.namen.slice(0, 3), 'weitere'] : t.namen
     const key = `${nr}-${name.map(kebab).join('-')}${t.teil}`
@@ -542,8 +559,8 @@ export function bereite(o) {
     projekt_name: projektName(root),
     basis,
     kopf,
-    dateien: lesen.length,
-    zeilen: lesen.reduce((s, d) => s + d.zeilen, 0),
+    dateien: lesen.length + tests.length,
+    zeilen: [...lesen, ...tests].reduce((s, d) => s + d.zeilen, 0),
     einheiten,
     querschnitt,
     checkliste,

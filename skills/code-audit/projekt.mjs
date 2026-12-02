@@ -36,15 +36,17 @@ import { parseYaml } from '../../lib/yaml.mjs'
 export const KONFIG = path.join('.claude', 'code-audit.yml')
 
 // Diese Dateien kommen in keine Einheit. Jede trägt ihren Grund in ausgelassen.txt.
+// Das erste passende Muster gilt. Testdaten stehen darum vor den Tests.
+// Im Delta liest eine eigene Einheit die Dateien mit Grund «Test» (einheiten.mjs).
 /** @type {Ausschluss[]} */
 export const STANDARD_AUSSCHLUSS = [
+  { muster: '**/fixtures/**', grund: 'Testdaten' },
+  { muster: '**/__snapshots__/**', grund: 'Testdaten' },
   { muster: '**/*.test.*', grund: 'Test' },
   { muster: '**/*.spec.*', grund: 'Test' },
   { muster: 'tests/**', grund: 'Test' },
   { muster: 'test/**', grund: 'Test' },
   { muster: '**/__tests__/**', grund: 'Test' },
-  { muster: '**/fixtures/**', grund: 'Testdaten' },
-  { muster: '**/__snapshots__/**', grund: 'Testdaten' },
   { muster: '**/package-lock.json', grund: 'Lockfile' },
   { muster: '**/composer.lock', grund: 'Lockfile' },
   { muster: '**/*.lock', grund: 'Lockfile' },
