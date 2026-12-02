@@ -156,7 +156,8 @@ exclude:
 - `quality audit` misst den Ordner nicht und schlägt ihn nicht vor, also auch
   `quality init` nicht. Der Bericht nennt ihn mit Grund unter «Ausgenommen».
 - Ein neuer Eintrag zählt im Tamper-Check als Lockerung, wie ein neuer
-  `configs`-Eintrag. Er braucht den Trailer `Quality-Exception:`.
+  `configs`-Eintrag. Er braucht den Trailer
+  `Quality-Exception(protected.changed): <Grund>`.
 
 Anlass war adboard: der Audit schlug `ads-cockpit/browsershot` bei jedem Lauf
 erneut als `node-ts`-Komponente vor. Einen Ausschluss gab es nur für
@@ -745,7 +746,7 @@ Code-Owner-Review für `.github/workflows/`.
 Jeder Treffer lässt sich mit einem Commit-Trailer durchwinken:
 
 ```
-Quality-Exception: Test hängt an einem externen Dienst, Ticket #123
+Quality-Exception(test.skipped): Test hängt an einem externen Dienst, Ticket #123
 ```
 
 Die Treffer verschwinden dadurch nicht aus der Ausgabe — sie blockieren nur
@@ -765,8 +766,9 @@ schlägt den passenden Trailer vor. Ein Trailer mit Regel entschuldigt nur Funde
 dieser Regel. Der Anlass: jede Lockfile-Änderung braucht einen Trailer, und der
 entschuldigte bisher auch eine Suppression im selben Bereich.
 
-Ein Trailer ohne Regel gilt weiter für jeden Fund. Der Check weist dann darauf
-hin. Wann diese Form entfällt, ist nicht entschieden.
+Ein Trailer ohne Regel (`Quality-Exception: <Grund>`) zählt nicht. Er liess
+früher jeden Fund durch, also mehr als gemeint. Der Check nennt einen solchen
+Trailer und blockiert weiter.
 
 **Die Grenze ehrlich benannt:** Ein Agent kann diesen Trailer selbst setzen.
 Der Mechanismus macht Umgehung nicht unmöglich, sondern _unübersehbar_ — sie
@@ -978,7 +980,7 @@ exit $rot
 Im ddev-Container sieht `quality gate` die Variable `CC_INTEGRATION_BASE` des
 Hosts nicht. Gib die Basis darum mit `--base` mit. `scripts/gate.sh` ist ein
 geschützter Pfad. Eine Änderung daran braucht einen Trailer
-`Quality-Exception:` von René.
+`Quality-Exception(protected.changed):` von René.
 
 ## Vor dem Deploy: `quality deploy-check`
 

@@ -7,7 +7,7 @@
  * über den fertigen Diff und ist damit die Wahrheit über Mergefähigkeit.
  *
  * Grundsatz: Keine Regel verbietet etwas endgültig. Jeder Treffer lässt sich
- * mit dem Commit-Trailer "Quality-Exception: <grund>" durchwinken — den setzt
+ * mit dem Commit-Trailer "Quality-Exception(<regel>): <grund>" durchwinken — den setzt
  * ein Mensch. Der legitime Fall bleibt möglich, aber sichtbar und bewusst.
  */
 
@@ -1452,27 +1452,56 @@ export function analyseDiff(files, { botAuthor = false, ignorePaths = [] } = {})
 
 /**
  * Der Trailer, mit oder ohne Regel in Klammern:
- *   Quality-Exception: <Grund>
  *   Quality-Exception(dependency.changed, test.skipped): <Grund>
+ *   Quality-Exception: <Grund>   (zählt nicht, siehe findUnboundTrailers)
  */
 const TRAILER_LINE = /^quality-exception\s*(?:\(([^)]*)\))?\s*:\s*(.*)$/i
 
 /**
- * Eine Ausnahme aus einem Commit. `rules` ist null, wenn der Trailer keine
- * Regel nennt. Er gilt dann für jede Regel.
+ * Eine Ausnahme aus einem Commit. Sie gilt nur für die genannten Regeln.
  *
- * @typedef {{ rules: string[] | null, reason: string }} Exception
+ * @typedef {{ rules: string[], reason: string }} Exception
  */
+
+/**
+ * Zerlegt die Trailer der Commit-Nachrichten. `rules` ist null, wenn der
+ * Trailer keine Klammer hat. Ein Trailer ohne Grund fällt weg.
+ *
+ * @param {string[]} commitMessages
+ * @returns {{ rules: string[] | null, reason: string }[]}
+ */
+function parseTrailers(commitMessages) {
+  /** @type {{ rules: string[] | null, reason: string }[]} */
+  const trailers = []
+  for (const message of commitMessages) {
+    for (const line of message.split('\n')) {
+      const hit = TRAILER_LINE.exec(line.trim())
+      if (!hit) continue
+      const reason = (hit[2] ?? '').trim()
+      if (!reason) continue
+      const rules =
+        hit[1] === undefined
+          ? null
+          : hit[1]
+              .split(',')
+              .map((rule) => rule.trim())
+              .filter(Boolean)
+      trailers.push({ rules, reason })
+    }
+  }
+  return trailers
+}
 
 /**
  * Liest alle Ausnahme-Trailer aus den Commit-Nachrichten des geprüften Bereichs.
  *
- * Ein Trailer mit Regel entschuldigt nur Funde dieser Regel. Der Anlass: jede
- * Lockfile-Änderung braucht einen Trailer, und der entschuldigte bisher auch
- * eine Suppression oder einen gelöschten Test im selben Bereich.
+ * Ein Trailer entschuldigt nur Funde der Regeln, die er in Klammern nennt. Der
+ * Anlass: jede Lockfile-Änderung braucht einen Trailer, und der entschuldigte
+ * früher auch eine Suppression oder einen gelöschten Test im selben Bereich.
  *
- * Ein Trailer ohne Grund zählt nicht. Eine leere Klammer zählt auch nicht: sie
- * nennt keine Regel und ist kein Trailer ohne Regel.
+ * Ein Trailer ohne Regel zählt nicht. Er liess jeden Fund durch, also mehr als
+ * gemeint (Befund aus rankscan vom 02.12.2026). Eine leere Klammer und ein
+ * Trailer ohne Grund zählen auch nicht.
  *
  * @param {string[]} commitMessages
  * @returns {Exception[]}
@@ -1480,24 +1509,23 @@ const TRAILER_LINE = /^quality-exception\s*(?:\(([^)]*)\))?\s*:\s*(.*)$/i
 export function findExceptions(commitMessages) {
   /** @type {Exception[]} */
   const exceptions = []
-  for (const message of commitMessages) {
-    for (const line of message.split('\n')) {
-      const hit = TRAILER_LINE.exec(line.trim())
-      if (!hit) continue
-      const reason = (hit[2] ?? '').trim()
-      if (!reason) continue
-      if (hit[1] === undefined) {
-        exceptions.push({ rules: null, reason })
-        continue
-      }
-      const rules = hit[1]
-        .split(',')
-        .map((rule) => rule.trim())
-        .filter(Boolean)
-      if (rules.length > 0) exceptions.push({ rules, reason })
-    }
+  for (const { rules, reason } of parseTrailers(commitMessages)) {
+    if (rules && rules.length > 0) exceptions.push({ rules, reason })
   }
   return exceptions
+}
+
+/**
+ * Die Gründe der Trailer ohne Regel. Der Check nennt sie, damit der Mensch
+ * sieht, warum sein Trailer nicht greift.
+ *
+ * @param {string[]} commitMessages
+ * @returns {string[]}
+ */
+export function findUnboundTrailers(commitMessages) {
+  return parseTrailers(commitMessages)
+    .filter(({ rules }) => rules === null)
+    .map(({ reason }) => reason)
 }
 
 /**
@@ -1511,17 +1539,15 @@ export function findExceptions(commitMessages) {
  * @returns {string | null}
  */
 export function exceptionFor(rule, exceptions) {
-  const hit = exceptions.find(
-    ({ rules }) =>
-      rules === null || rules.some((name) => rule === name || rule.startsWith(`${name}.`)),
+  const hit = exceptions.find(({ rules }) =>
+    rules.some((name) => rule === name || rule.startsWith(`${name}.`)),
   )
   return hit ? hit.reason : null
 }
 
 /**
- * Der Grund des ersten Ausnahme-Trailers im geprüften Bereich, mit oder ohne
- * Regel. Für Aufrufer, die nur wissen wollen, ob der Bereich eine Ausnahme
- * trägt — etwa scripts/gate.sh von resplan.
+ * Der Grund des ersten gültigen Ausnahme-Trailers im geprüften Bereich. Für
+ * Aufrufer, die nur wissen wollen, ob der Bereich eine Ausnahme trägt.
  *
  * @param {string[]} commitMessages
  * @returns {string | null}

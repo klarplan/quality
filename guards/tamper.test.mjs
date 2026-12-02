@@ -304,11 +304,11 @@ diff --git a/src/a.test.ts b/src/a.test.ts
 
 test('findException erkennt den Trailer', () => {
   assert.equal(
-    findException(['feat: x\n\nQuality-Exception: Test hängt an externer API']),
+    findException(['feat: x\n\nQuality-Exception(test.skipped): Test hängt an externer API']),
     'Test hängt an externer API',
   )
   assert.equal(
-    findException(['feat: x\n\nquality-exception: kleingeschrieben']),
+    findException(['feat: x\n\nquality-exception(test.skipped): kleingeschrieben']),
     'kleingeschrieben',
   )
   assert.equal(findException(['feat: ohne Trailer']), null)
@@ -2112,7 +2112,12 @@ test('--base: ein Trailer im Commit winkt keine uncommittete Suppression durch',
   const { root, git } = gitleaksBranchFixture()
   try {
     writeFileSync(join(root, '.gitleaks.toml'), erweiterteAllowlist)
-    git('commit', '--quiet', '-am', 'Allowlist erweitert\n\nQuality-Exception: Sortier-Schluessel')
+    git(
+      'commit',
+      '--quiet',
+      '-am',
+      'Allowlist erweitert\n\nQuality-Exception(allowlist.extended): Sortier-Schluessel',
+    )
     mkdirSync(join(root, 'src'))
     writeFileSync(join(root, 'src', 'a.ts'), '// @ts-ignore\nconst a = 1\n')
     assert.equal(runTamper({ root, base: 'main', quiet: true }), 1)
@@ -2192,7 +2197,7 @@ test('--base: Hinweise erscheinen auch neben einem durchgewinkten Fund', () => {
     mkdirSync(join(root, 'src'))
     writeFileSync(join(root, 'src', 'a.ts'), '// @ts-ignore\nconst a = 1\n')
     git('add', '.')
-    git('commit', '--quiet', '-m', 'Suppression\n\nQuality-Exception: Altlast')
+    git('commit', '--quiet', '-m', 'Suppression\n\nQuality-Exception(suppression): Altlast')
     writeFileSync(join(root, '.gitleaks.toml'), erweiterteAllowlist)
     const { code, output } = withOutput(() => runTamper({ root, base: 'main' }))
     assert.equal(code, 0)

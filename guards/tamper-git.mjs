@@ -14,6 +14,7 @@ import {
   configLoosenings,
   exceptionFor,
   findExceptions,
+  findUnboundTrailers,
   lockfileOnlyBumpsOwnVersion,
   manifestGateChanges,
   parseDiff,
@@ -808,6 +809,7 @@ export function runTamper({
 
   const messages = base ? git(['log', `${base}..HEAD`, '--format=%B%x00'], root).split('\0') : []
   const exceptions = findExceptions(messages)
+  const unbound = findUnboundTrailers(messages)
   // Der Trailer begründet nur, was in einem Commit steht. Nennt er eine Regel,
   // begründet er nur Funde dieser Regel.
   const branchEntries = branchFindings.map((finding) => ({
@@ -853,14 +855,14 @@ export function runTamper({
         `\n${excusedEntries.length} Treffer, durchgewinkt per Ausnahme: ${reasons.map((r) => `„${r}"`).join(', ')}\n`,
       ),
     )
-    if (exceptions.some(({ rules }) => rules === null)) {
-      write(
-        c.dim(
-          `Ein Trailer ohne Regel entschuldigt jeden Fund. Nenne die Regel: ` +
-            `Quality-Exception(<regel>): <Grund>\n`,
-        ),
-      )
-    }
+  }
+  if (unbound.length > 0) {
+    write(
+      c.red(
+        `\nEin Trailer ohne Regel zählt nicht: ${unbound.map((r) => `„${r}"`).join(', ')}. ` +
+          `Nenne die Regel in Klammern.\n`,
+      ),
+    )
   }
   if (informational.length > 0) write('\n' + hint())
   if (blocking.length === 0) return 0
