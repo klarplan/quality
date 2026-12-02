@@ -543,9 +543,10 @@ esac
   chmodSync(join(bin, 'ddev'), 0o755)
   // macOS prüft ein neues Skript beim ersten Start. Gemessen am 01.12.2026:
   // der erste Start brauchte 148 ms, unter Last bis 419 ms, jeder weitere
-  // 3 ms. Das sprengte die 300 ms aus shortDdevBudget. Der Test zählte dann
-  // keinen Aufruf. Darum startet der Helfer das Skript hier einmal vorab.
-  // «warmup» trifft keinen Zweig im Skript.
+  // 3 ms. Das sprengte die damals 300 ms aus shortDdevBudget. Der Test zählte
+  // dann keinen Aufruf. Darum startet der Helfer das Skript hier einmal vorab.
+  // «warmup» trifft keinen Zweig im Skript. Gegen langsame Starts unter Last
+  // hilft das nicht: Dafür hat shortDdevBudget Reserve.
   execFileSync(join(bin, 'ddev'), ['warmup'])
   rmSync(log, { force: true })
   const path = process.env.PATH
@@ -1000,11 +1001,21 @@ test('fmt: Worktree vor worktree-setup.sh — der Hinweis nennt zuerst das Skrip
 /**
  * Setzt das ddev-Budget wie der Post-Edit-Hook, nur kürzer.
  *
+ * Die Grenze muss den Start des Fake-Skripts bis zu seiner Logzeile
+ * abdecken. Beendet quality den Aufruf vorher, zählt der Test keinen Aufruf.
+ * Das geschah am 02.12.2026 im Gate mit 300 ms: Die Meldung nannte
+ * «ddev exec», calls.log enthielt aber keinen exec-Aufruf. Gemessen unter
+ * Last am 02.12.2026: Start bis Logzeile höchstens 147 ms, am 01.12.2026
+ * beim ersten Start bis 419 ms. 1000 ms lassen dazu Reserve. Mehr kostet
+ * Reserve unter der Schranke von 5000 ms im Test: Unter starker Last riss
+ * zuerst diese Schranke. Der Fake hängt endlos, die Grenze ändert also
+ * nichts an der Aussage der Tests.
+ *
  * @param {import('node:test').TestContext} t
  */
 function shortDdevBudget(t) {
   const before = process.env.QUALITY_DDEV_TIMEOUT_MS
-  process.env.QUALITY_DDEV_TIMEOUT_MS = '300'
+  process.env.QUALITY_DDEV_TIMEOUT_MS = '1000'
   t.after(() => {
     if (before === undefined) delete process.env.QUALITY_DDEV_TIMEOUT_MS
     else process.env.QUALITY_DDEV_TIMEOUT_MS = before
