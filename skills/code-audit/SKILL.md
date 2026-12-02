@@ -129,6 +129,7 @@ Das Ergebnis nennt unter `ohne_ergebnis` jeden Agenten ohne Antwort. Steht dort 
 | Viele Stellen nur per Suchmuster geprüft | `stellen` verteilt die Treffer auf Leser mit Lesepflicht je Stelle. Bleiben Stellen offen, folgt eine Nachrunde.                             |
 | Lauf scheitert am Limit                  | Schätzung vor dem Start, `runId` in `lauf.json`, Wiederanlauf mit `resumeFromRunId`.                                                         |
 | Fehlalarme trotz Skeptiker               | Pflicht-Stichprobe mit rotem Test, Quote im Bericht.                                                                                         |
+| Zwei Leser melden dieselbe Stelle        | Das Workflow-Skript legt Befunde mit gleichem Ort und gleicher Kategorie zusammen. `auch` nennt die übrigen Leser.                           |
 
 ## Häufige Fehler
 

@@ -178,3 +178,43 @@ test('eine Einheit steht in der Einzahl', () => {
   })
   assert.match(b.text, /4 Dateien mit rund 120 Zeilen in 1 Einheit\./)
 })
+
+// Befund aus rankscan vom 02.12.2026: «91 Befunde, 0 hoch, 8 mittel, 78 tief»
+// unterschlug 5 abgestufte Befunde. Die Zahlen gingen nicht auf.
+test('Kurzfassung nennt abgestufte und zusammengelegte Befunde', () => {
+  const zeile = /** @type {typeof ERGEBNIS.summary[0]} */ (ERGEBNIS.summary[0])
+  const ergebnis = {
+    ...ERGEBNIS,
+    summary: [{ ...zeile, befunde: 91, tief: 78, widerlegt: 0, abgestuft: 5 }],
+    befunde: [befund('F1'), { ...befund('F2'), auch: ['q-fehler/F7'] }],
+    zusammengelegt: 6,
+  }
+  const { text } = baueBericht({
+    ergebnis,
+    plan: PLAN,
+    pakete: [P1],
+    stichprobe: [],
+    ausgelassen: [],
+    datum: '2026-12-02',
+    lauf: null,
+  })
+  assert.match(
+    text,
+    /Zahlen: 91 Befunde, davon 0 hoch und 2 mittel nach Gegenprüfung, 78 tief \(ohne Gegenprüfung\), 5 bei der Gegenprüfung auf tief abgestuft, 0 widerlegt, 6 doppelt gemeldet und zusammengelegt\./,
+  )
+  assert.match(text, /\| abgestuft \|/)
+  assert.match(text, /auch q-fehler\/F7/)
+})
+
+test('Kurzfassung: altes Ergebnis ohne abgestuft zählt 0', () => {
+  const { text } = baueBericht({
+    ergebnis: ERGEBNIS,
+    plan: PLAN,
+    pakete: [P1],
+    stichprobe: [],
+    ausgelassen: [],
+    datum: '2026-12-02',
+    lauf: null,
+  })
+  assert.match(text, /0 bei der Gegenprüfung auf tief abgestuft, 1 widerlegt, 0 doppelt gemeldet/)
+})
