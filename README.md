@@ -776,8 +776,8 @@ der Trailer Menschen vorbehalten ist, gehört ins Agent-Regelwerk.
 
 ## Claude-Code-Plugin
 
-Dasselbe Repo ist ein Claude-Code-Plugin. Es installiert drei Hooks und einen
-Skill, der den Arbeitsablauf und die Grenzen beschreibt.
+Dasselbe Repo ist ein Claude-Code-Plugin. Es installiert drei Hooks und drei
+Skills (Abschnitt [Skills](#skills)).
 
 ```
 /plugin marketplace add klarplan/quality
@@ -836,6 +836,19 @@ Formatierung landete unbemerkt im Merge-Commit.
 **Die Meldungen der Werkzeuge kommen vollständig beim Agenten an**, nicht nur
 die Information, dass etwas rot ist. „oxlint fehlgeschlagen" kann niemand
 beheben; `src/a.ts:3:9: 'x' is declared but never used` schon.
+
+### Skills
+
+| Skill              | Wofür                                                                                |
+| ------------------ | ------------------------------------------------------------------------------------ |
+| `quality-workflow` | Arbeitsablauf und Grenzen in Projekten mit `quality.yml`                             |
+| `sichtpruefung`    | Seite headless auf Überlauf prüfen, PNGs je Breite und Farbschema                    |
+| `code-audit`       | Code-Audit mit dem Workflow-Tool, als Delta oder voll, mit Bericht und Behebungsplan |
+
+`code-audit` liest die Projektschicht `.claude/code-audit.yml`. Fehlt sie,
+gelten Standardwerte. Die Schlüssel und die Schritte stehen in
+`skills/code-audit/SKILL.md`, das Design in
+`docs/superpowers/specs/2026-12-02-code-audit-design.md`.
 
 ### Lokal weicher als in CI
 
