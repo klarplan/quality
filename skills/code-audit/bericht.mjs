@@ -66,6 +66,8 @@ const esc = (s) => s.replace(/\|/g, '\\|').replace(/\n/g, ' ')
 const kurz = (ref) => (ref ? ref.slice(0, 9) : '')
 /** @param {string} datum JJJJ-MM-TT */
 const anzeige = (datum) => datum.split('-').reverse().join('.')
+/** @param {number} n */
+const einheiten = (n) => (n === 1 ? '1 Einheit' : `${n} Einheiten`)
 /** @param {string} text */
 const ersterSatz = (text) => (text.split('. ')[0] ?? text).replace(/\.$/, '') + '.'
 
@@ -116,8 +118,8 @@ export function baueBericht(o) {
   const L = [`# ${titel}`, '']
   L.push(
     plan.modus === 'delta'
-      ? `Geprüft: Delta \`${kurz(plan.basis)}..${kurz(plan.kopf)}\`, ${plan.dateien} Dateien mit rund ${plan.zeilen} Zeilen in ${plan.einheiten.length} Einheiten.`
-      : `Geprüft: voller Stand \`${kurz(plan.kopf)}\`, ${plan.dateien} Dateien mit ${plan.zeilen} Zeilen in ${plan.einheiten.length} Einheiten.`,
+      ? `Geprüft: Delta \`${kurz(plan.basis)}..${kurz(plan.kopf)}\`, ${plan.dateien} Dateien mit rund ${plan.zeilen} Zeilen in ${einheiten(plan.einheiten.length)}.`
+      : `Geprüft: voller Stand \`${kurz(plan.kopf)}\`, ${plan.dateien} Dateien mit ${plan.zeilen} Zeilen in ${einheiten(plan.einheiten.length)}.`,
     `Lieferumfang: dieser Bericht, der Behebungsplan (\`${basis}-behebungsplan.md\`) und die Einzelberichte (\`${basis}-einheiten/\`).`,
     '',
     '## 1. Kurzfassung',

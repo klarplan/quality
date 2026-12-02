@@ -1,0 +1,78 @@
+{
+  "summary": [
+    {
+      "einheit": "01-runner",
+      "titel": "01-runner",
+      "befunde": 3,
+      "tief": 3,
+      "widerlegt": 0,
+      "abdeckung": {
+        "ganz_gelesen": 7,
+        "nur_suchmuster": 0,
+        "stellen_gesamt": 7,
+        "stellen_an_quelle_geprueft": 7,
+        "nicht_geprueft": "Kein Blickwinkel ganz ungeprüft. Folgende Punkte sind nur aus dem Code beurteilt, ohne Laufzeit: (1) Nebenläufigkeit, Jobs und Scheduler: Ob der Actions-Runner Job-Variablen (env der Workflow-Datei, PATH) an den Hook job-started.sh weitergibt, habe ich nicht geprüft. (2) Abfragen, Indizes und Performance sowie Kosten, Tarife und Kontingente: Für Shell-Skripte und Units ohne DB und ohne Tarif trifft das nicht zu. (3) Zeitzonen und Datumsgrenzen: Nur der Zeitstempel der Sicherung in provision.sh:201 betrifft das, ohne Befund. (4) Testqualität: lib/runner-deploy-provision.test.mjs liegt nicht in meiner Liste. Ich habe die Datei nur als Gegenstelle gelesen. Die Reihenfolge-Tests (Zeilen 374-454) prüfen per indexOf, wo Text im Skript steht, und nicht das Verhalten. Ein Befund dazu gehört zur Einheit der Tests. (5) Was systemd bei einem fehlenden Pfad in InaccessiblePaths= tut, stammt aus der systemd-Doku, nicht aus einem Test auf der VM."
+      },
+      "bericht": "/private/tmp/claude-501/-Users-agentmini-projects-quality-worktrees-quality-skill-code-audit-audit-mit-workflow-als-/39099bf7-5a58-409f-a353-6da6f94c317a/scratchpad/audit/einheiten/01-runner.md"
+    },
+    {
+      "einheit": "l-polkit-und-denyusers",
+      "titel": "Lücke: polkit-und-denyusers",
+      "befunde": 2,
+      "tief": 2,
+      "widerlegt": 0,
+      "abdeckung": {
+        "ganz_gelesen": 3,
+        "nur_suchmuster": 4,
+        "stellen_gesamt": 7,
+        "stellen_an_quelle_geprueft": 7,
+        "nicht_geprueft": "Keine Stelle des Auftrags offen. Nur per Suchmuster gesehen: runner/deploy/runner-loop.sh (ausser 355-385), runner/deploy/job-started.sh, lib/runner-deploy-provision.test.mjs (ausser 355-375 und 436-470), lib/runner-sshd.test.mjs:70. Das Verhalten von polkitd 124 und OpenSSH auf Ubuntu 24.04 habe ich nicht auf einer VM geprüft. Die Aussagen dazu stammen aus Wissen über die Pakete, nicht aus dem Repo."
+      },
+      "bericht": "/private/tmp/claude-501/-Users-agentmini-projects-quality-worktrees-quality-skill-code-audit-audit-mit-workflow-als-/39099bf7-5a58-409f-a353-6da6f94c317a/scratchpad/audit/einheiten/l-polkit-und-denyusers.md"
+    },
+    {
+      "einheit": "l-tests-ungeprueft",
+      "titel": "Lücke: tests-ungeprueft",
+      "befunde": 7,
+      "tief": 6,
+      "widerlegt": 0,
+      "abdeckung": {
+        "ganz_gelesen": 4,
+        "nur_suchmuster": 0,
+        "stellen_gesamt": 20,
+        "stellen_an_quelle_geprueft": 20,
+        "nicht_geprueft": "Keine Stelle des Test-Deltas ausgelassen. Die alten, unveränderten Tests der vier Dateien habe ich nur dort gelesen, wo sie als Gegenstelle dienen, zum Beispiel lib/runner-deploy-schluessel.test.mjs:393 und :428. runner/deploy/schluessel-lib.sh habe ich nur an Zeile 75 geprüft (UpdateHostKeys). Ausgeführt habe ich keinen Test (Auftrag: nur lesen). Die Aussage zu F2 über systemd stammt weiter aus der Doku, nicht von der VM."
+      },
+      "bericht": "/private/tmp/claude-501/-Users-agentmini-projects-quality-worktrees-quality-skill-code-audit-audit-mit-workflow-als-/39099bf7-5a58-409f-a353-6da6f94c317a/scratchpad/audit/einheiten/l-tests-ungeprueft.md"
+    }
+  ],
+  "befunde": [
+    {
+      "einheit": "l-tests-ungeprueft",
+      "id": "F1",
+      "kat": "F",
+      "schwere": "mittel",
+      "ort": "lib/runner-deploy-schluessel.test.mjs:636",
+      "befund": "Der Test «main endet mit 1 vor dem API-Aufruf, wenn Prozesse des Users überleben» besteht auch ohne den Schutz. Den Exit 1 liefert auf jedem Testrechner auch das source der fehlenden app.env.",
+      "beleg": "runner-loop.sh:58 setzt CONF_DIR=/etc/deploy-runner fest, ohne Übersteuerung aus der Umgebung. main ruft nach reste_beenden (Zeile 335) in Zeile 341 source \"$CONF_DIR/app.env\" auf. Auf dem Testrechner fehlt die Datei. Unter -euo pipefail endet das Skript dort mit 1, bevor jwt (Zeile 345) oder api (Zeile 346) laufen. Ohne Zeile 335 wären status 1 und «kein JWT/API in stderr» also genauso erfüllt. Der Test prüft weder die Meldung von reste_beenden (runner-loop.sh:146 «Prozesse von deploy laufen nach pkill weiter») noch, ob cache_zurueck oder spuren_loeschen gelaufen sind. Der ältere Test lib/runner-deploy-schluessel.test.mjs:393 prüft reste_beenden nur einzeln, nicht den Abbruch in main.",
+      "vorschlag": "Prüf in stderr die Meldung «LOG -t deploy-runner Prozesse von deploy laufen nach pkill weiter». Prüf zusätzlich, dass ein vorher angelegter Slot in CACHE_DIR/aktiv/deploy noch da ist, denn cache_zurueck darf nicht gelaufen sein. Oder stub cache_zurueck mit einer Markierung in stderr und prüf deren Fehlen.",
+      "kleiner_fix": true,
+      "stand": "belegt",
+      "urteil": "bestaetigt",
+      "gegen": "runner-loop.sh:58 setzt CONF_DIR=/etc/deploy-runner fest. vm() in lib/runner-deploy-schluessel.test.mjs:173-206 setzt keinen Ersatz dafür, und /etc/deploy-runner fehlt auf dem Prüfrechner. Fehlt reste_beenden (Zeile 335), laufen cache_zurueck, spuren_loeschen und schluessel_entziehen in der Test-Umgebung ohne Fehler durch: Der Slot fehlt, rm -f scheitert nicht, die Wurzel fehlt, und [[ -d ]] überspringt die Ordner. Danach endet source \"$CONF_DIR/app.env\" (Zeile 341) unter -euo pipefail mit 1, vor jwt und api. Der Test aus Zeile 636 prüft nur status 1 und das Fehlen von JWT/API. Er bliebe darum auch ohne den Schutz grün. Ein Test, der den Abbruch in main festhält, fehlt."
+    }
+  ],
+  "luecken": [
+    {
+      "key": "tests-ungeprueft",
+      "auftrag": "Lies das Test-Delta: git diff 7205aa762 292cee2aa -- lib/runner-deploy-hook.test.mjs lib/runner-deploy-provision.test.mjs lib/runner-deploy-schluessel.test.mjs lib/runner-deploy-ziele.test.mjs (rund 204 Zeilen, 17 neue oder geänderte Tests). Prüfe den Blickwinkel Testqualität als Muster. (a) Welche neuen Tests prüfen nur per indexOf oder Regex, wo Text im Skript steht? Beispiele: lib/runner-deploy-provision.test.mjs 'stoppt beide Dienste', 'startet die Dienste erst nach der SSH-Sperre', 'verbietet ... Linger'; lib/runner-deploy-schluessel.test.mjs 'löscht RUN_DIR nach dem Job'. (b) Fehlt ein Verhaltenstest für home_neu, wenn readlink nicht auf das Ziel zeigt (provision.sh:103-106)? (c) lib/runner-deploy-schluessel.test.mjs:684 legt InaccessiblePaths ohne «-» fest: Stützt der Test den Befund F2 oder sperrt er die Korrektur? (d) Prüft lib/runner-deploy-ziele.test.mjs den Fall, dass ALT_SSH ein Link ist (ziel-schluessel.sh:58)?",
+      "grund": "Alle vier Testdateien stehen in ausgelassen.txt mit dem Grund «Test». Testdateien sind Code, und «Testqualität» steht in der Checkliste. Der Leser schiebt den Testbefund ausdrücklich an «die Einheit der Tests». Diese Einheit gibt es nicht. Der Blickwinkel Testqualität ist damit für etwa 40 Prozent des Deltas ungeprüft."
+    },
+    {
+      "key": "polkit-und-denyusers",
+      "auftrag": "Lies runner/deploy/provision.sh Zeilen 211-261 (polkit-Regel 10-deploy-runner.rules, loginctl disable-linger, DenyUsers in /etc/ssh/sshd_config.d/10-deploy-runner.conf) und die Units runner/deploy/deploy-runner.service:27-29 und runner/deploy/deploy-runner-rollback.service:31-33. Prüfe den Blickwinkel Zugriff und Autorisierung. (a) Lädt polkitd auf Ubuntu 24.04 (runner/provision.sh:3) JS-Regeln aus /etc/polkit-1/rules.d, und greift subject.user für die Aktion org.freedesktop.login1.set-self-linger? (b) Sperrt der Präfix-Abgleich auf «org.freedesktop.login1.» etwas, das der Runner oder ein Deploy-Job braucht? (c) Wirkt DenyUsers zusammen mit 00-hardening.conf (AllowUsers, Match-Blöcke, Include-Reihenfolge) wie gewollt, und bleibt der Notweg über root offen? (d) Läuft beim zweiten Durchlauf von provision.sh ein Fehler in sshd -t (Zeile 256) vor dem Dienst-Start ab, sodass beide Runner gestoppt bleiben?",
+      "grund": "Diese Stellen sind der Kern der Härtung im Delta. Der Einzelbericht nennt sie weder unter Befunden noch unter verworfenen Kandidaten. Nur der Befund F2 berührt die Bus-Sperre. Ob die polkit-Regel und die SSH-Sperre wirklich greifen, ist nicht belegt."
+    }
+  ],
+  "ohne_ergebnis": []
+}

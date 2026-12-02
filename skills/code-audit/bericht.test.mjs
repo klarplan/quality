@@ -165,3 +165,16 @@ test('Behebungsplan listet jeden Befund mit Gegenprüfung und Stichprobe', () =>
   assert.match(p.text, /Gegenprüfung \(bestaetigt\): hält/)
   assert.match(p.text, /Stichprobe: widerlegt mit `tests\/F2Test\.php`/)
 })
+
+test('eine Einheit steht in der Einzahl', () => {
+  const b = baueBericht({
+    ergebnis: ERGEBNIS,
+    plan: PLAN,
+    pakete: PAKETE,
+    stichprobe: [],
+    ausgelassen: [],
+    datum: '2026-12-02',
+    lauf: null,
+  })
+  assert.match(b.text, /4 Dateien mit rund 120 Zeilen in 1 Einheit\./)
+})

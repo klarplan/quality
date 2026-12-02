@@ -1,0 +1,35 @@
+{
+  "projekt_name": "quality",
+  "modus": "delta",
+  "repo": "/Users/agentmini/projects/quality-worktrees/quality-skill-code-audit-audit-mit-workflow-als-",
+  "scratch": "/private/tmp/claude-501/-Users-agentmini-projects-quality-worktrees-quality-skill-code-audit-audit-mit-workflow-als-/39099bf7-5a58-409f-a353-6da6f94c317a/scratchpad/audit",
+  "basis": "7205aa762ee3640948fa265e03532bdc66a8d7bb",
+  "kopf": "292cee2aadea82c440aa29454e8dfe18b31081c3",
+  "regeln": [],
+  "doku": "",
+  "suchraum": [],
+  "einheiten": [
+    {
+      "key": "01-runner",
+      "liste": "/private/tmp/claude-501/-Users-agentmini-projects-quality-worktrees-quality-skill-code-audit-audit-mit-workflow-als-/39099bf7-5a58-409f-a353-6da6f94c317a/scratchpad/audit/units/01-runner.txt",
+      "doku": ""
+    }
+  ],
+  "querschnitt": [],
+  "checkliste": [
+    "Zugriff, Autorisierung und Mandantentrennung",
+    "Nebenläufigkeit, Jobs und Scheduler",
+    "Abfragen, Indizes und Performance",
+    "Kosten, Tarife und Kontingente",
+    "Eingaben, Ausgaben und externe Aufrufe",
+    "Zeitzonen und Datumsgrenzen",
+    "Fehlerbehandlung und Logging",
+    "Datenschutz, Löschung und Aufbewahrung",
+    "Testqualität (Muster, nicht jede Datei)"
+  ],
+  "stellen": [],
+  "bekannte_befunde": [],
+  "maschinell": "/private/tmp/claude-501/-Users-agentmini-projects-quality-worktrees-quality-skill-code-audit-audit-mit-workflow-als-/39099bf7-5a58-409f-a353-6da6f94c317a/scratchpad/audit/m/index.json",
+  "ausgelassen": "/private/tmp/claude-501/-Users-agentmini-projects-quality-worktrees-quality-skill-code-audit-audit-mit-workflow-als-/39099bf7-5a58-409f-a353-6da6f94c317a/scratchpad/audit/ausgelassen.txt",
+  "geloescht": "/private/tmp/claude-501/-Users-agentmini-projects-quality-worktrees-quality-skill-code-audit-audit-mit-workflow-als-/39099bf7-5a58-409f-a353-6da6f94c317a/scratchpad/audit/geloescht.txt"
+}

@@ -83,7 +83,7 @@ Lies `ausgelassen.txt` ganz. Steht dort Code oder Konfiguration mit falschem Gru
 - die Schätzung ohne Lücken-Runde und die Obergrenze (Agenten und Tokens),
 - welches Abo den Lauf trägt, falls der User mehrere nutzt.
 
-Warte auf sein OK. Richtwerte: erster voller Lauf 97 Agenten mit 22,6 Mio. Tokens; Lücken-Runde 28 Agenten mit 5,3 Mio.
+Warte auf sein OK. Richtwerte: voller Lauf über 340 000 Zeilen 97 Agenten mit 22,6 Mio. Tokens; Lücken-Runde 28 Agenten mit 5,3 Mio.; Delta über rund 340 geänderte Zeilen 7 Agenten mit 0,8 Mio.
 
 **5. Workflow starten.** Rufe das Workflow-Tool mit der Skriptdatei und dem Inhalt von `args.json` auf:
 
@@ -106,7 +106,7 @@ Das Ergebnis nennt unter `ohne_ergebnis` jeden Agenten ohne Antwort. Steht dort 
 
 **6. Ergebnis sichern und nachprüfen.**
 
-- Speichere die Rückgabe als `<aus>/ergebnis.json`. Trag Agenten, Tokens und Minuten aus der Workflow-Meldung in `lauf.json` ein.
+- Die Meldung am Ende des Laufs nennt eine Ausgabedatei. Sie ist JSON mit `result` (Rückgabe des Skripts), `agentCount` und `totalTokens`. Speichere `result` als `<aus>/ergebnis.json`. Trag Agenten, Tokens und Minuten in `lauf.json` ein.
 - Lies jeden Befund der Schwere hoch selbst an der Quelle nach.
 - **Stichprobe mit rotem Test (Pflicht):** jeder Befund hoch und mindestens acht der Schwere mittel, über die Pakete verteilt (bei weniger als acht alle). Schreib je Befund einen Test, der den Fehler zeigt, und lass ihn laufen. Rot heisst «hält», grün heisst «widerlegt». Halte das in `<aus>/stichprobe.json` fest: `[{"index": 3, "test": "tests/…", "ergebnis": "haelt"}]`. `index` zählt in `ergebnis.befunde` ab 0.
 - Hat das Projekt keine Testumgebung, lies die Stellen an der Quelle nach und nenne das im Bericht. Die Tests der Stichprobe sind Wegwerf-Tests, ausser der Auftrag verlangt Fixes.

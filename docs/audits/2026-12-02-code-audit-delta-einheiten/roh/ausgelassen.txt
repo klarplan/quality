@@ -1,0 +1,4 @@
+lib/runner-deploy-hook.test.mjs	Test
+lib/runner-deploy-provision.test.mjs	Test
+lib/runner-deploy-schluessel.test.mjs	Test
+lib/runner-deploy-ziele.test.mjs	Test
