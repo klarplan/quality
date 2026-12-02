@@ -258,7 +258,7 @@ if ! sshd -t; then
   echo "sshd -t meldet einen Fehler. 10-deploy-runner.conf ist wieder entfernt." >&2
   exit 1
 fi
-systemctl reload ssh
+systemctl try-reload-or-restart ssh
 
 echo "==> unattended-upgrades: -updates und nächtlicher Neustart"
 # Wie runner/provision.sh. Der Neustart um 03:00 bricht einen laufenden
