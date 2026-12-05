@@ -63,7 +63,9 @@ Die Release-ID hat die Form `<JJJJMMTT-hhmmss>-<sha7>`, die Zeit in UTC.
 Läuft beim ersten Deploy schon ein Digest aus der `.env`, wird er zum Release `<JJJJMMTT-hhmmss>-vorher`. Er ist das Ziel für den ersten Rollback.
 Die Box zieht per Digest. Ein altes Image heisst danach `<IMAGE>@sha256:…` ohne Tag, und `docker image prune` lässt es liegen. Bei adboard blieben so rund 120 MB pro Deploy.
 Nach dem Protokoll löscht die Box jedes Image von `IMAGE`, das weder ein Container nutzt noch ein Release-Eintrag nennt. Die Digests der `KEEP_RELEASES` Einträge bleiben lokal.
-Gelöscht wird mit `docker rmi` ohne `-f`, nur mit den Namen von `IMAGE`. Ein Fehler ist nur eine Warnung. `IMAGES_AUFRAEUMEN=0` schaltet den Schritt ab.
+Gelöscht wird mit `docker rmi` ohne `-f`, nur mit den Namen von `IMAGE`. Je Name läuft ein eigener Aufruf, Tags vor Digest-Namen.
+Im containerd-Store (Docker 29) nimmt schon der Tag das ganze Image mit. Gelöscht zählt darum ein Image, das danach fehlt. Ein Fehler ist ein Image, das danach noch einen Namen von `IMAGE` trägt.
+Ein Fehler ist nur eine Warnung. `IMAGES_AUFRAEUMEN=0` schaltet den Schritt ab.
 Ein Rollback auf einen älteren Digest zieht ihn bei Bedarf neu aus GHCR.
 Laufen Staging und Production auf derselben Box mit demselben `IMAGE`, sieht jeder Lauf nur die Release-Einträge seines eigenen Stacks. Das vorige Image des anderen Stacks kann dann verschwinden. Sein Rollback zieht es neu aus GHCR. Das scheitert nur, wenn GHCR das Image schon gelöscht hat.
 

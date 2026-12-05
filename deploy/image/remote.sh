@@ -631,8 +631,21 @@ cmd_backup() {
 # Behalten werden alle Digests in releases/, also KEEP_RELEASES. Ein Rollback findet sein Image so lokal.
 # docker rmi läuft ohne -f und nur mit den Namen von IMAGE. Trägt ein Image auch einen
 # fremden Namen, bleibt es liegen.
+# Je Name läuft ein eigener docker rmi, Tags vor Digest-Namen. Im containerd-Store (Docker 29)
+# nimmt schon der Tag das ganze Image mit. Der Digest-Name meldet danach «No such image»
+# (adboard, 5.12.2026). Darum zählt der Stand danach: Fehlt das Image, ist es gelöscht.
+# Trägt es noch einen Namen von IMAGE, ist das ein Fehler.
+
+# image_namen <id> — die Namen von IMAGE, die das Image trägt. Tags vor Digest-Namen.
+# Leer, wenn das Image fehlt.
+image_namen() {
+  docker image inspect -f '{{range .RepoTags}}{{println .}}{{end}}{{range .RepoDigests}}{{println .}}{{end}}' "$1" 2>/dev/null |
+    awk -v img="$IMAGE" 'NF { n = $0; sub(/[:@][^\/]*$/, "", n); if (n == img) print }' |
+    sort -u | awk '/@/ { d[++k] = $0; next } { print } END { for (i = 1; i <= k; i++) print d[i] }'
+}
+
 cmd_images_aufraeumen() {
-  local container behalten d digest id namen geloescht=0 fehler=0
+  local container behalten d digest id name namen geloescht=0 fehler=0
   # Ohne Liste der Container wäre jedes Image «ungenutzt». Dann lieber nichts löschen.
   container="$(docker ps -aq)" || {
     warn "docker ps gescheitert, kein Image gelöscht"
@@ -657,13 +670,15 @@ cmd_images_aufraeumen() {
   done
   for id in $(docker images --no-trunc --format '{{.Repository}} {{.ID}}' | awk -v img="$IMAGE" '$1 == img { print $2 }' | sort -u); do
     grep -qxF -- "$id" <<<"$behalten" && continue
-    namen="$(docker image inspect -f '{{range .RepoTags}}{{println .}}{{end}}{{range .RepoDigests}}{{println .}}{{end}}' "$id" |
-      awk -v img="$IMAGE" 'NF { n = $0; sub(/[:@][^\/]*$/, "", n); if (n == img) print }' | sort -u)" || continue
+    namen="$(image_namen "$id")"
     [ -n "$namen" ] || continue
-    # shellcheck disable=SC2086 # Namen ohne Leerzeichen.
-    if docker rmi $namen >/dev/null; then
+    for name in $namen; do
+      docker image inspect "$id" >/dev/null 2>&1 || break
+      docker rmi "$name" >/dev/null 2>&1 || true
+    done
+    if ! docker image inspect "$id" >/dev/null 2>&1; then
       geloescht=$((geloescht + 1))
-    else
+    elif [ -n "$(image_namen "$id")" ]; then
       warn "Image $id nicht gelöscht"
       fehler=1
     fi
