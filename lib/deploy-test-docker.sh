@@ -8,6 +8,9 @@
 #   lokal/<id>            ein lokales Image: je Zeile ein Name (<image>:<tag> oder <image>@<digest>).
 #                         <id> ist sha256 von «id:<digest>», ohne Präfix sha256:.
 #   rmi-rot               liegt die Datei da, scheitert jedes docker rmi.
+#   containerd            liegt die Datei da, verhält sich docker rmi wie im containerd-Store
+#                         (Docker 29): Ein Tag nimmt die Digest-Namen seines Repositories mit.
+#                         Ein späteres docker rmi <image>@<digest> meldet «No such image».
 # compose-Befehle laufen im Stack-Ordner und lesen dort .env und compose.json.
 # Jeder Dienst nennt sein Image als <image>@${VAR}. VAR steht in der .env.
 set -euo pipefail
@@ -159,6 +162,10 @@ case "$1" in
     for n in "$@"; do
       datei="$(lokal_datei "$n")" || { echo "No such image: $n" >&2; exit 1; }
       rest="$(grep -vxF -- "$n" "$datei" || true)"
+      if [ -e "$F/containerd" ] && [ "$n" = "${n%@*}" ]; then
+        r="$(repo_von "$n")"
+        rest="$(grep -vF -- "$r@" <<<"$rest" || true)"
+      fi
       if [ -z "$rest" ]; then
         for c in "$F"/container/*; do
           if [ "$(lokal_id "$(cat "$c")")" = "${datei##*/}" ]; then
@@ -181,6 +188,13 @@ case "$1" in
       esac
       exit 0
     fi
+    case "$3" in
+      sha256:*)
+        # docker image inspect <id>: Gibt es das lokale Image noch?
+        lokal_datei "$3" >/dev/null || { echo "No such image: $3" >&2; exit 1; }
+        echo '[{}]'
+        exit 0 ;;
+    esac
     datei="$(registry_datei "$3")"
     [ -f "$datei" ] || { echo "No such image: $3" >&2; exit 1; }
     d="$(sed -n 's/^digest=//p' "$datei")"
