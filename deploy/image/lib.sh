@@ -14,9 +14,15 @@ conf_laden() {
   # shellcheck source=/dev/null
   . "$CONF"
   umgebung_setzen "$ARG_UMGEBUNG"
-  # Mit einer eigenen Konfiguration je Image nennt der Prod-Tag das Image.
+  # TAG_ZIEL nennt im Prod-Tag das Ziel, wenn ein Image auf mehrere Boxen geht.
+  # Erlaubt sind Kleinbuchstaben, Ziffern und Bindestrich. Leer heisst: kein Ziel im Tag.
+  TAG_ZIEL="${TAG_ZIEL:-}"
+  [ -z "$TAG_ZIEL" ] || [[ "$TAG_ZIEL" =~ ^[a-z0-9][a-z0-9-]*$ ]] ||
+    die "$(basename "$CONF"): TAG_ZIEL erlaubt nur a-z, 0-9 und -, nicht '$TAG_ZIEL'"
   TAG_PRAEFIX=deploy/production
-  [ "$CONF_EIGEN" = 0 ] || TAG_PRAEFIX="deploy/production/$NAME"
+  [ -z "$TAG_ZIEL" ] || TAG_PRAEFIX="$TAG_PRAEFIX/$TAG_ZIEL"
+  # Mit einer eigenen Konfiguration je Image nennt der Prod-Tag das Image.
+  [ "$CONF_EIGEN" = 0 ] || TAG_PRAEFIX="$TAG_PRAEFIX/$NAME"
   LAUF_ID="$(date -u +%Y%m%d%H%M%S)-$$"
   WERKZEUG="$STATE/lauf/$LAUF_ID"
   local n_ziel="${PRAEFIX}_ZIEL" n_url="${PRAEFIX}_URL"

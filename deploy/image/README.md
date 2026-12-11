@@ -55,7 +55,7 @@ Reicht es klar nicht, folgt Weg C mit einem grösseren `deploy-runner` (CPX22). 
 6. **Prüfung:** Der Release-Eintrag `releases/<id>` entsteht. Er hält Commit, Image, Digest, Zeit, Auslöser und Gate.
 7. **Umschalten:** `QUIESCE_CMD`, Zeile `DIGEST_VAR` in `<STACK>/.env` atomar tauschen, `docker compose up -d --no-recreate` (startet fehlende Abhängigkeiten, erstellt keine neu), `docker compose up -d --no-deps` der Dienste, `MIGRATE_CMD`, Health-Wait, Digest-Prüfung je Container, `RESUME_CMD`, `NACH_UP_CMD`.
 8. **Smoke-Test:** `SMOKE_CHECKS` gegen die URL der Umgebung. Rot im Smoke-Test oder im Umschalten startet den vorigen Digest wieder und endet mit Exit 1.
-9. **Protokoll:** `aktuell` und `vorher` zeigen auf Release-IDs. Jeder Prod-Deploy setzt den Git-Tag `deploy/production/<id>` und pusht ihn. Mit `DEPLOY_CONF` heisst er `deploy/production/<name>/<id>`. Danach löscht die Box alte Images von `IMAGE`, ausser mit `IMAGES_AUFRAEUMEN=0`.
+9. **Protokoll:** `aktuell` und `vorher` zeigen auf Release-IDs. Jeder Prod-Deploy setzt den Git-Tag `deploy/production/<id>` und pusht ihn. Mit `DEPLOY_CONF` heisst er `deploy/production/<name>/<id>`. Mit `TAG_ZIEL` steht das Ziel davor: `deploy/production/<ziel>/<id>` oder `deploy/production/<ziel>/<name>/<id>`. Danach löscht die Box alte Images von `IMAGE`, ausser mit `IMAGES_AUFRAEUMEN=0`.
 
 Der Backup läuft nach dem Stage. Die Zahl der Migrationen kennt erst das neue Image.
 Die Dienste kommen aus `docker compose config` auf der Box: alle Dienste, deren Image `IMAGE` ist. Eine Liste in `deploy.conf` gibt es nicht. Eine gepflegte Liste vergass am 18.08.2026 den Dienst `meta-scheduler`.
@@ -125,6 +125,7 @@ Pflicht sind `PROFIL`, `IMAGE`, `DIGEST_VAR` und `<UMGEBUNG>_ZIEL`, `<UMGEBUNG>_
 | `QUIESCE_CMD`, `RESUME_CMD`         | leer             | Worker anhalten und wieder starten. Läuft bei Deploy und Rollback.                                                                                                         |
 | `NACH_UP_CMD`                       | leer             | Läuft nach dem Health-Wait, z. B. ein Nachzieh-Sync. Ein Fehler ist nur eine Warnung.                                                                                      |
 | `SMOKE_CHECKS`                      | leer             | `"METHODE PFAD CODE"`, getrennt durch `\|`, z. B. `"GET / 200\|GET /up 200"`. Leer heisst: kein Smoke-Test, nur eine Warnung.                                              |
+| `TAG_ZIEL`                          | leer             | Ziel im Prod-Tag, z. B. `klarplan`. Nur `a-z`, `0-9` und `-`, sonst Abbruch vor dem Deploy. Leer heisst: Tag ohne Ziel.                                                    |
 
 Alle Befehle laufen auf der Box im Stack-Ordner mit `bash -euo pipefail`. Die bash liest keine Startdateien: weder `~/.bashrc` noch `/etc/bash.bashrc` noch `BASH_ENV`.
 Braucht ein Befehl etwas daraus, setzt er es selbst.
@@ -213,6 +214,7 @@ DEPLOY_CONF=deploy/gads-mcp.conf bin/deploy check staging
 - Der Zustand ist je Image getrennt: `<STACK>/.deploy/<name>/`. Deploy und Rollback eines Image ändern nur seine Zeile in der `.env` und nur seine Dienste.
 - Die Sperre gilt je Stack. Zwei Images im selben Stack deployen nacheinander, nie gleichzeitig.
 - Der Prod-Tag nennt das Image: `deploy/production/<name>/<id>`.
+- Geht dasselbe Image auf mehrere Boxen, nennt `TAG_ZIEL` die Box im Tag: `deploy/production/<ziel>/<name>/<id>`. Ohne `TAG_ZIEL` bleibt der Tag wie oben.
 - Ohne `DEPLOY_CONF` gilt `deploy.conf` wie bisher. Repos mit einem Image ändern nichts.
 
 ### Knopf
