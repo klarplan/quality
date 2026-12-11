@@ -15,9 +15,10 @@
 #   6. run.sh als RUNNER_USER mit HOME und TMPDIR im frischen RUN_DIR.
 #      Die App-Daten sieht dieser User nie. Kein Job hinterlässt so einem
 #      späteren Job etwas: kein Home, kein /tmp, keine Prozesse.
-#   7. Schlüssel je Job: Der Hook (job-started.sh) schreibt das Repo nach
-#      $LAUF_DIR/<user>/anfrage/repo. Der Loop prüft es gegen
-#      repo-ziele.conf und legt genau den Schlüssel des Ziels nach
+#   7. Schlüssel je Job: Der Hook (job-started.sh) schreibt die Knopf-Eingabe
+#      «ziel» nach $LAUF_DIR/<user>/anfrage/ziel (falls gesetzt) und danach
+#      das Repo nach $LAUF_DIR/<user>/anfrage/repo. Der Loop prüft beides
+#      gegen repo-ziele.conf und legt genau den Schlüssel des einen Ziels nach
 #      $LAUF_DIR/<user>/ssh. ~/.ssh des Users zeigt dorthin (provision.sh).
 #      Nur die erste Anfrage zählt. Nach dem Job leert der Loop den Ordner.
 #      ExecStopPost ruft «runner-loop.sh aufraeumen», falls der Loop abbricht.
@@ -247,15 +248,32 @@ anfrage_lesen() {
   printf '%s\n' "$inhalt"
 }
 
-# schluessel_freigeben <user> <repo>: Holt den Cache des Repos und legt den
-# Schlüssel des Ziels von <repo> nach $LAUF_DIR/<user>/ssh, dazu known_hosts
+# wert_lesen <datei>: Gibt den Wert aus anfrage/ziel aus. Fehlt die Datei,
+# ist der Wert leer (Exit 0, keine Ausgabe). Exit 1 für einen Symlink, eine
+# andere als eine reguläre Datei, mehr als 200 Byte, mehr als eine Zeile
+# oder einen ungültigen Wert. Den Inhalt gibt die Funktion dann nie aus.
+wert_lesen() {
+  local datei=$1 inhalt groesse
+  [[ -e $datei || -L $datei ]] || return 0
+  [[ -f $datei && ! -L $datei ]] || return 1
+  groesse=$(wc -c <"$datei" | tr -d ' ')
+  ((groesse <= 200)) || return 1
+  inhalt=$(head -c 200 "$datei")
+  [[ $inhalt != *$'\n'* ]] || return 1
+  wert_gueltig "$inhalt" || return 1
+  printf '%s\n' "$inhalt"
+}
+
+# schluessel_freigeben <user> <repo> [wert]: Holt den Cache des Repos und
+# legt den Schlüssel des Ziels von <repo> nach $LAUF_DIR/<user>/ssh. Hat das
+# Repo mehrere Ziele, wählt <wert> das Ziel (repo_ziel). Dazu known_hosts
 # mit genau einer Zeile und zuletzt config mit genau einem Host. Die config
 # ist das Signal an den Hook. Exit 1 ohne Freigabe, wenn das Repo kein Ziel
 # hat, der Schlüssel fehlt, der Slot belegt ist oder ein Schritt scheitert.
 schluessel_freigeben() {
-  local user=$1 repo=$2 ssh="${LAUF_DIR}/$1/ssh" ziel zeile login key
-  if ! ziel=$(repo_ziel "$REPO_ZIELE" "$repo"); then
-    logger -t deploy-runner "Kein Ziel für ${repo} (${user}). Kein Schlüssel freigegeben." || true
+  local user=$1 repo=$2 wert=${3:-} ssh="${LAUF_DIR}/$1/ssh" ziel zeile login key
+  if ! ziel=$(repo_ziel "$REPO_ZIELE" "$repo" "$wert"); then
+    logger -t deploy-runner "Kein Ziel für ${repo}, Wert '${wert}' (${user}). Kein Schlüssel freigegeben." || true
     return 1
   fi
   if ! zeile=$(ziel_zeile "$ZIELE_CONF" "$ziel") || [[ ! -f "${ZIELE_DIR}/ziel-${ziel}" ]]; then
@@ -299,14 +317,15 @@ schluessel_entziehen() {
 }
 
 # anfrage_warten <user> <pid>: Wartet, solange der Runner <pid> lebt, auf
-# die erste Anfrage des Hooks. Wertet genau diese aus und kehrt zurück.
+# die erste Anfrage des Hooks (anfrage/repo). Liest dazu den Wert aus
+# anfrage/ziel, wertet genau diese Anfrage aus und kehrt zurück.
 # Eine ungültige Anfrage gibt nichts frei. Der Hook weist den Job dann ab.
 anfrage_warten() {
-  local user=$1 pid=$2 datei="${LAUF_DIR}/$1/anfrage/repo" repo
+  local user=$1 pid=$2 datei="${LAUF_DIR}/$1/anfrage/repo" repo wert
   while kill -0 "$pid" 2>/dev/null; do
     if [[ -e $datei || -L $datei ]]; then
-      if repo=$(anfrage_lesen "$datei"); then
-        schluessel_freigeben "$user" "$repo" || true
+      if repo=$(anfrage_lesen "$datei") && wert=$(wert_lesen "${LAUF_DIR}/${user}/anfrage/ziel"); then
+        schluessel_freigeben "$user" "$repo" "$wert" || true
       else
         logger -t deploy-runner "Ungültige Anfrage von ${user}. Kein Schlüssel freigegeben." || true
       fi
