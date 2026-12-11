@@ -20,10 +20,12 @@
 # runner-loop.sh danach mit einem frischen Runner neu.
 # Der andere Runner läuft unter dem anderen User und läuft weiter.
 #
-# Schlüssel je Job: Nach der Zulassung schreibt der Hook das Repo nach
-# $LAUF_DIR/<user>/anfrage/repo. runner-loop.sh (root) legt dann genau den
-# Schlüssel des Ziels ab, das zum Repo gehört. Kommt ssh/config nicht
-# innerhalb von WARTEN Sekunden, weist der Hook den Lauf ab.
+# Schlüssel je Job: Nach der Zulassung schreibt der Hook die Knopf-Eingabe
+# «ziel» (inputs.ziel, falls gesetzt) nach $LAUF_DIR/<user>/anfrage/ziel und
+# danach das Repo nach $LAUF_DIR/<user>/anfrage/repo. runner-loop.sh (root)
+# prüft beides gegen repo-ziele.conf und legt genau den Schlüssel des einen
+# Ziels ab. Kommt ssh/config nicht innerhalb von WARTEN Sekunden, weist der
+# Hook den Lauf ab.
 #
 # Fehlt eine Variable, gilt der Lauf als abgewiesen.
 # Mit «source» geladen, führt das Skript nichts aus.
@@ -59,18 +61,23 @@ abweisen() {
   exit 1
 }
 
-# schluessel_anfordern <repo>: Fordert den Schlüssel des Repos beim Loop an
-# und wartet auf ihn. Weist ab, wenn er nicht kommt.
+# schluessel_anfordern <repo> [wert]: Fordert den Schlüssel des Repos beim
+# Loop an und wartet auf ihn. Weist ab, wenn er nicht kommt. Den Wert
+# schreibt der Hook vor dem Repo: anfrage/repo ist das Signal an den Loop.
 schluessel_anfordern() {
-  local repo=$1 basis i
+  local repo=$1 wert=${2:-} basis i
   basis="${LAUF_DIR}/$(ich)"
+  if [[ -n $wert ]]; then
+    printf '%s\n' "$wert" >"$basis/anfrage/ziel" 2>/dev/null ||
+      abweisen "Anfrage für den Schlüssel nicht möglich."
+  fi
   printf '%s\n' "$repo" >"$basis/anfrage/repo" 2>/dev/null ||
     abweisen "Anfrage für den Schlüssel nicht möglich."
   for ((i = 0; i < WARTEN * 10; i++)); do
     [[ -f "$basis/ssh/config" ]] && return 0
     sleep 0.1
   done
-  abweisen "Kein Schlüssel für '${repo}'. Fehlt das Repo in repo-ziele.conf?"
+  abweisen "Kein Schlüssel für '${repo}' (Ziel '${wert}'). Fehlt das Repo oder der Wert in repo-ziele.conf?"
 }
 
 main() {
@@ -98,7 +105,11 @@ main() {
     *) abweisen "User: '${user}'." ;;
   esac
 
-  schluessel_anfordern "$repo"
+  # Knopf-Eingabe «ziel». Fehlt sie oder ist das Event kein JSON, bleibt der
+  # Wert leer. Der Loop prüft den Wert, nicht der Hook.
+  local wert
+  wert=$(jq -r '.inputs.ziel // empty' "${GITHUB_EVENT_PATH:-/nonexistent}" 2>/dev/null) || wert=""
+  schluessel_anfordern "$repo" "$wert"
   echo "Deploy-Runner: Lauf zugelassen (${workflow_ref})."
   exit 0
 }
