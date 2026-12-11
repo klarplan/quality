@@ -29,12 +29,14 @@ Der Wert stammt vom Auslöser des Laufs. Das ist dieselbe Vertrauensstufe wie di
 `repo-ziele.conf`: `repo|ziel` oder `repo|ziel|wert`, mehrere Zeilen je Repo erlaubt.
 
 `repo_ziel <conf> <repo> [wert]` (`runner/deploy/schluessel-lib.sh`):
+
 - Repo ohne Zeile: Exit 1.
 - Genau eine Zeile ohne Wert: deren Ziel, egal welcher Wert kommt.
 - Sonst: die eine Zeile, deren Wert gleich dem übergebenen Wert ist.
 - Kein Wert, kein Treffer oder zwei Treffer: Exit 1.
 
 Ablauf:
+
 1. Der Hook schreibt `inputs.ziel` (falls gesetzt) nach `anfrage/ziel`, danach das Repo nach `anfrage/repo`.
 2. Der Loop liest `anfrage/ziel` mit `wert_lesen`: reguläre Datei, kein Symlink, höchstens 200 Byte, eine Zeile, `^[a-z0-9-]{1,40}$`. Fehlt die Datei, ist der Wert leer.
 3. Ein ungültiger Wert gibt nichts frei, auch bei einem Repo mit nur einem Ziel. Der Hook weist den Lauf dann ab.
