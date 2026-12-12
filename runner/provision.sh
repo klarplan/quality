@@ -132,8 +132,13 @@ https://dl.google.com/linux/chrome/deb/ stable main" \
   apt-get update -qq
 fi
 apt-get install -y -qq google-chrome-stable
-# Das Paket pflegt seine Quelle selbst (Datei google-chrome.list). Endet
-# apt-get update danach mit einem Fehler zu Signed-By, bricht das Skript
+# Das Paket pflegt seine Quelle selbst. Es ersetzt google-chrome.list durch
+# google-chrome.sources mit eigenem Keyring. Unser Schlüssel dient nur der
+# ersten Installation. Nutzt ihn keine Quelle mehr, löscht das Skript ihn.
+if ! grep -rqs google-chrome.asc /etc/apt/sources.list.d/; then
+  rm -f /etc/apt/keyrings/google-chrome.asc
+fi
+# Endet apt-get update mit einem Fehler zu Signed-By, bricht das Skript
 # hier ab statt beim nächsten Lauf.
 apt-get update -qq
 
