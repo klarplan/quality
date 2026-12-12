@@ -284,7 +284,9 @@ echo "==> unattended-upgrades: noble-updates und nächtlicher Neustart"
 # Tagen auf den Neustart. Eine eigene Datei statt 50unattended-upgrades:
 # ein Update des Pakets überschreibt sie nicht. Listen in apt.conf.d werden
 # zusammengeführt, die Origins der Vorgabe bleiben also erhalten.
-# Docker, PHP von packages.sury.org, gh und pgdg bleiben Handarbeit.
+# Docker, PHP von packages.sury.org und pgdg bleiben Handarbeit.
+# gh installiert provision.sh nicht: kein Workflow braucht es auf dem
+# Runner. Wer gh von Hand installiert, aktualisiert es auch von Hand.
 # Google Chrome bekommt Updates automatisch. Er öffnet in der Sichtprüfung
 # Seiten der Repos, und ein alter Chrome sammelt Sicherheitslücken.
 # Der Neustart um 03:00 bricht einen Job ab, der gerade läuft. Die
