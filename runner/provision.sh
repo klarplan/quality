@@ -9,6 +9,7 @@
 #   - Docker (für services:-Container wie postgres/redis)
 #   - PHP 8.3, 8.4 und 8.5 CLI mit den Extensions der Quality-Workflows
 #   - composer, git, curl, jq, unzip
+#   - Google Chrome (headless, für die Sichtprüfung)
 #   - User "runner" (sudo ohne Passwort, Mitglied der docker-Gruppe)
 #   - SSH nur mit Key (kein Passwort-Login)
 #
@@ -112,6 +113,29 @@ https://apt.postgresql.org/pub/repos/apt ${CODENAME}-pgdg main" \
   apt-get update -qq
 fi
 apt-get install -y -qq postgresql-client-17 redis-tools
+
+echo "==> Google Chrome (headless, Sichtprüfung)"
+# Die Sichtprüfung (skills/sichtpruefung) braucht einen Chrome auf dem
+# Runner. Auf ubuntu-latest ist er vorinstalliert, hier nicht. Ubuntu 24.04
+# liefert chromium nur als Snap, darum das apt-Repo von Google. Das Paket
+# zieht libnss3, libgbm1 und die übrigen Bibliotheken mit. Chrome for
+# Testing aus einer Action scheitert ohne diese Bibliotheken.
+# sichtpruefung.mjs findet /usr/bin/google-chrome-stable von selbst.
+if ! command -v google-chrome-stable >/dev/null; then
+  install -m 0755 -d /etc/apt/keyrings
+  curl -fsSL https://dl.google.com/linux/linux_signing_key.pub \
+    -o /etc/apt/keyrings/google-chrome.asc
+  chmod a+r /etc/apt/keyrings/google-chrome.asc
+  echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/google-chrome.asc] \
+https://dl.google.com/linux/chrome/deb/ stable main" \
+    >/etc/apt/sources.list.d/google-chrome.list
+  apt-get update -qq
+fi
+apt-get install -y -qq google-chrome-stable
+# Das Paket pflegt seine Quelle selbst (Datei google-chrome.list). Endet
+# apt-get update danach mit einem Fehler zu Signed-By, bricht das Skript
+# hier ab statt beim nächsten Lauf.
+apt-get update -qq
 
 echo "==> composer"
 if ! command -v composer >/dev/null; then
@@ -251,11 +275,14 @@ echo "==> unattended-upgrades: noble-updates und nächtlicher Neustart"
 # ein Update des Pakets überschreibt sie nicht. Listen in apt.conf.d werden
 # zusammengeführt, die Origins der Vorgabe bleiben also erhalten.
 # Docker, PHP von packages.sury.org, gh und pgdg bleiben Handarbeit.
+# Google Chrome bekommt Updates automatisch. Er öffnet in der Sichtprüfung
+# Seiten der Repos, und ein alter Chrome sammelt Sicherheitslücken.
 # Der Neustart um 03:00 bricht einen Job ab, der gerade läuft. Die
 # Runner-Dienste starten danach von selbst.
 cat >/etc/apt/apt.conf.d/52unattended-upgrades-local <<'EOF'
 Unattended-Upgrade::Allowed-Origins {
 	"${distro_id}:${distro_codename}-updates";
+	"Google LLC:stable";
 };
 Unattended-Upgrade::Automatic-Reboot "true";
 Unattended-Upgrade::Automatic-Reboot-Time "03:00";
