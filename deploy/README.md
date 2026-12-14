@@ -61,6 +61,7 @@ Das `RELEASE`-Manifest hat die Zeilen `release`, `commit`, `umgebung`, `zeit`, `
 
 René hat am 30.11.2026 entschieden: Der Build läuft gemischt.
 Der Deploy-Runner hat Node (über `actions/setup-node`), aber kein PHP, kein composer und kein sudo.
+Die Node-Version steht in `.nvmrc` des Repos. Ohne `.nvmrc` nimmt `deploy.yml` Node 24.
 
 - `BUILD_LOKAL` läuft auf dem Runner im Export von `git archive`. Typisch: `npm ci && npm run build`.
 - `BUILD_ZIEL` läuft auf dem Ziel im Stage-Verzeichnis. Typisch: `composer install --no-dev`.

@@ -89,9 +89,19 @@ jobs:
       # Node für quality deploy-check und für BUILD_LOKAL (Assets).
       # PHP und composer gibt es auf dem Runner nicht. composer läuft über BUILD_ZIEL auf dem Ziel.
       # Profil «Image»: Der Runner braucht kein Docker. Die Box zieht das Image selbst.
+      # Die Node-Version kommt aus .nvmrc des Repos. Ohne .nvmrc oder bei leerer Datei gilt 24.
+      - name: Node-Version
+        id: node
+        run: |
+          set -euo pipefail
+          version=""
+          if [ -f .nvmrc ]; then version="$(tr -d '[:space:]' < .nvmrc)"; fi
+          version="${version#v}"
+          echo "version=${version:-24}" >> "$GITHUB_OUTPUT"
+
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 24
+          node-version: ${{ steps.node.outputs.version }}
 
       - name: bin/deploy
         env:
