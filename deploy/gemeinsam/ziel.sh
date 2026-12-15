@@ -168,6 +168,10 @@ cmd_freigeben() {
 }
 
 # werkzeug_weg — entfernt das Werkzeug-Verzeichnis dieses Laufs.
+# Bash hält remote.sh offen, solange es das Skript ausführt. Auf NFS (Hostpoint)
+# bleibt von der offenen Datei eine .nfs…-Datei liegen, und rm meldet «Directory
+# not empty». exec ersetzt die Shell durch rm und schliesst dabei das Skript.
+# Darum steht werkzeug_weg immer als letzter Befehl eines Aufrufs.
 cmd_werkzeug_weg() {
-  case "$HIER" in "$STATE"/lauf/*) rm -rf "${HIER:?}" ;; esac
+  case "$HIER" in "$STATE"/lauf/*) exec rm -rf "${HIER:?}" ;; esac
 }
