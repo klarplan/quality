@@ -11,6 +11,7 @@
 #   - composer, git, curl, jq, unzip
 #   - Google Chrome (headless, für die Sichtprüfung)
 #   - User "runner" (sudo ohne Passwort, Mitglied der docker-Gruppe)
+#   - /home/runner/.npmrc mit ignore-scripts=true (root, 0644)
 #   - SSH nur mit Key (kein Passwort-Login)
 #
 # Node fehlt absichtlich: actions/setup-node installiert es je Lauf in den
@@ -172,6 +173,18 @@ usermod -aG docker runner
 echo "runner ALL=(ALL) NOPASSWD:ALL" >/etc/sudoers.d/runner
 chmod 0440 /etc/sudoers.d/runner
 visudo -c -f /etc/sudoers.d/runner >/dev/null
+
+echo "==> npm: Install-Skripte aus"
+# npm ci führt sonst die Install-Skripte jedes Pakets aus, auch die eines
+# verseuchten. Die Datei gehört root, damit npm sie nicht nebenbei ändert.
+# Der Job-User kann sie löschen (sein HOME, dazu sudo): Die Sperre hält
+# fremde Pakete auf, keinen Job, der sie absichtlich abschaltet.
+# Ausnahme: Ein Repo, das ein Install-Skript braucht, setzt
+# ignore-scripts=false in seiner eigenen .npmrc und begründet das dort.
+# Die Projekt-.npmrc schlägt ~/.npmrc.
+printf 'ignore-scripts=true\n' >/home/runner/.npmrc
+chown root:root /home/runner/.npmrc
+chmod 0644 /home/runner/.npmrc
 
 echo "==> Docker-Aufräum-Cron (täglich)"
 # system prune räumt Volumes nicht ab, und "until" lässt sich mit --volumes
