@@ -180,12 +180,20 @@ laufzeit_vorbereiten() {
 
 # home_vorbereiten <user>: Legt HOME und TMPDIR des Jobs im frischen RUN_DIR
 # an. ~/.npm zeigt auf den Cache-Slot des Users.
+# ~/.npmrc schaltet die Install-Skripte von npm ab und gehört root. Der Job
+# kann sie lesen. Löschen kann er sie, weil HOME ihm gehört: Die Sperre hält
+# fremde Pakete auf, keinen Job, der sie absichtlich abschaltet.
+# Ausnahme: Ein Repo, das ein Install-Skript braucht, setzt
+# ignore-scripts=false in seiner eigenen .npmrc und begründet das dort.
+# Die Projekt-.npmrc schlägt ~/.npmrc.
 home_vorbereiten() {
   local user=$1
   install -d -m 0700 "$RUN_DIR/home" "$RUN_DIR/tmp"
   besitz "$user" "$RUN_DIR/home"
   besitz "$user" "$RUN_DIR/tmp"
   ln -s "${CACHE_DIR}/aktiv/${user}/npm" "$RUN_DIR/home/.npm"
+  printf 'ignore-scripts=true\n' >"$RUN_DIR/home/.npmrc"
+  chmod 0644 "$RUN_DIR/home/.npmrc"
 }
 
 # ---------- npm-Cache je Repo ----------
