@@ -94,14 +94,19 @@ chown -R runner:runner "$DIR"
 
 echo "==> Registrieren bei github.com/${REPO}"
 cd "$DIR"
-# config.sh liest das Token aus dieser Variable, hält es aus seinen Logs heraus
-# und löscht die Variable danach.
-ACTIONS_RUNNER_INPUT_TOKEN="$TOKEN" \
-  sudo --preserve-env=ACTIONS_RUNNER_INPUT_TOKEN -u runner ./config.sh \
+# config.sh liest das Token aus ACTIONS_RUNNER_INPUT_TOKEN, hält es aus seinen
+# Logs heraus und löscht die Variable danach. Das Token geht über stdin an die
+# Shell des Users runner. Mit --preserve-env schriebe sudo den Wert in sein Log.
+# shellcheck disable=SC2016 # Die Variablen gehören der inneren Shell.
+printf '%s\n' "$TOKEN" | sudo -u runner bash -c '
+  read -r token
+  export ACTIONS_RUNNER_INPUT_TOKEN="$token"
+  exec "$@" </dev/null
+' bash ./config.sh \
   --url "https://github.com/${REPO}" \
   --name "${HOSTNAME_SHORT}-${NAME}-${NR}" \
   "${LABEL_ARGS[@]}" \
-  --unattended --replace </dev/null
+  --unattended --replace
 
 echo "==> systemd-Service"
 ./svc.sh install runner
