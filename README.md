@@ -846,6 +846,7 @@ beheben; `src/a.ts:3:9: 'x' is declared but never used` schon.
 | `quality-workflow` | Arbeitsablauf und Grenzen in Projekten mit `quality.yml`                             |
 | `sichtpruefung`    | Seite headless auf Überlauf prüfen, PNGs je Breite und Farbschema                    |
 | `code-audit`       | Code-Audit mit dem Workflow-Tool, als Delta oder voll, mit Bericht und Behebungsplan |
+| `testsuite-tempo`  | Langsame Testsuite messen, Ursachen beheben, sicher auf parallele Läufe umstellen    |
 
 `code-audit` liest die Projektschicht `.claude/code-audit.yml`. Fehlt sie,
 gelten Standardwerte. Die Schlüssel und die Schritte stehen in
