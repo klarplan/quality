@@ -78,6 +78,46 @@ etwas, lass den Lauf seriell und sag es.
    Schlüssel, Ports, Redis, Prozesslisten, eine Datenbank ausserhalb des Speichers. Gib
    jedem Prozess eigenes (Prozess-ID, bei paratest `TEST_TOKEN`, bei
    pytest-xdist `PYTEST_XDIST_WORKER`) oder nimm eine Dateisperre.
+
+   **Miss danach die angefassten Dateien. Die Messung ist Pflicht.** Die Suche findet keinen
+   Pfad, den ein Framework oder eine Konfiguration zusammensetzt.
+
+   Nimm für jede Messung einen frischen Checkout mit installierten Paketen, wie in der CI. Im
+   benutzten Checkout liegen kompilierte Views und einmal erzeugte Schlüssel schon vor. Die
+   Tests lesen sie dann nur, und die Messung bleibt leer. Lass die ganze Suite parallel laufen.
+   Niemand arbeitet derweil im Checkout. Läuft das Gate in einem Container, führ alle drei
+   Zeilen in einer Shell im Container aus, zum Beispiel mit `ddev ssh`.
+
+   ```bash
+   marke=$(mktemp)
+   php artisan test --parallel --processes=<n>
+   find . -newer "$marke" -not -path '*/.git/*'
+   ```
+
+   Übrig bleiben dürfen nur diese Treffer:
+
+   - Ordner und Dateien je Prozess, mit der Kennung des Prozesses im Namen
+   - eine Datei hinter einer Dateisperre, wenn jeder Zugriff im Code die Sperre nimmt
+   - ein Log, in das alle nur anhängen
+   - der Cache des Testwerkzeugs, bei Vitest `node_modules/.vite` und `node_modules/.vitest-cache`
+   - der Elternordner eines erlaubten Treffers, wenn kein Test direkt darin eine andere Datei
+     anlegt oder löscht. Prüf das im Code.
+
+   Jeden anderen Treffer trennst du und misst neu. Filtere nicht mit `-type f`: Eine Datei, die
+   ein Test anlegt und wieder löscht, zeigt sich nur am geänderten Ordner.
+
+   Für eine kürzere Ausgabe halte den Cache aus dem Repo: `vendor/bin/paratest` mit
+   `--cache-directory="$(mktemp -d)"`, pytest mit `PYTHONDONTWRITEBYTECODE=1` und
+   `-p no:cacheprovider`. Diese Zusätze gelten nur für die Messung in der Shell. Schreib sie
+   nicht in `test_command`: Das Gate startet den Befehl ohne Shell.
+
+   Die Messung sieht nicht: Dateien ausserhalb des Repos (zum Beispiel `/tmp`), Ports, Redis,
+   und welcher Prozess eine Datei angefasst hat. Dafür bleibt die Suche.
+
+   Laravel: Ruf `Storage::fake` für jede benutzte Disk zentral in `tests/TestCase.php` auf.
+   Sonst schreibt und löscht jeder Test ohne eigenen Fake auf der echten Disk. IDs beginnen in
+   jedem Prozess bei 1, darum trifft ein Prozess den Ordner eines anderen.
+
 3. **Prozesszahl messen.** Miss seriell und mehrere Zahlen, je zweimal. Nimm die kleinste,
    die höchstens 10 % langsamer ist als die beste. Bleib höchstens bei der Kernzahl des kleinsten Runners,
    der denselben Befehl ausführt. Teilen sich mehrere Projekte
@@ -91,8 +131,11 @@ einem grünen Gate voraus.
 
 **Lokal, bevor du nach dem OK fragst:**
 
+- [ ] Die Messung der angefassten Dateien (Schritt 3, Punkt 2) am Stand, den du umstellst.
+      Ihre Ausgabe zeigt nur, was dort erlaubt ist.
 - [ ] Zehn grüne Läufe hintereinander, davon drei unter erzeugter Last. Ein roter Lauf setzt
-      die Zählung auf null, und du suchst seine Ursache.
+      die Zählung auf null, und du suchst seine Ursache. Zehn grüne Läufe beweisen nicht, dass
+      es keine Kollision gibt.
 - [ ] Dieselben Tests wie vorher, verglichen über die Namen aus JUnit, nicht nur über die Zahl.
 - [ ] Ein absichtlich roter Test endet mit dem neuen Befehl mit einem Exit-Code ungleich 0.
 - [ ] Ein einzelner Test läuft weiter ohne Parallelität.
@@ -109,7 +152,8 @@ den Befehl, die Messung und den Wortlaut beider Trailer vor. Erst nach seinem OK
 `quality.yml` für dich: Du bereitest den Patch vor, der Mensch wendet ihn an, du committest
 mit den freigegebenen Trailern.
 
-Ändert sich nach den zehn Läufen die Testumgebung, zum Beispiel `TestCase.php`, zählst du neu.
+Ändert sich nach den zehn Läufen die Testumgebung, zum Beispiel `TestCase.php`, misst
+du die angefassten Dateien neu und zählst neu.
 
 ## 5. Festhalten
 
