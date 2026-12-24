@@ -80,8 +80,13 @@ etwas, lass den Lauf seriell und sag es.
    pytest-xdist `PYTEST_XDIST_WORKER`) oder nimm eine Dateisperre.
 
    **Miss danach die angefassten Dateien. Die Messung ist Pflicht.** Die Suche findet keinen
-   Pfad, den ein Framework oder eine Konfiguration zusammensetzt. Lass die ganze Suite
-   parallel laufen. Niemand arbeitet derweil im Repo.
+   Pfad, den ein Framework oder eine Konfiguration zusammensetzt.
+
+   Nimm für jede Messung einen frischen Checkout mit installierten Paketen, wie in der CI. Im
+   benutzten Checkout liegen kompilierte Views und einmal erzeugte Schlüssel schon vor. Die
+   Tests lesen sie dann nur, und die Messung bleibt leer. Lass die ganze Suite parallel laufen.
+   Niemand arbeitet derweil im Checkout. Läuft das Gate in einem Container, führ alle drei
+   Zeilen in einer Shell im Container aus, zum Beispiel mit `ddev ssh`.
 
    ```bash
    marke=$(mktemp)
@@ -89,15 +94,22 @@ etwas, lass den Lauf seriell und sag es.
    find . -newer "$marke" -not -path '*/.git/*'
    ```
 
-   Übrig bleiben dürfen nur Ordner je Prozess, ihr Elternordner und ein Log, in das alle nur
-   anhängen. Prüf beim Elternordner im Code, dass kein Test direkt darin eine Datei anlegt
-   oder löscht. Jeden anderen Treffer trennst du und misst neu. Filtere nicht mit `-type f`:
-   Eine Datei, die ein Test anlegt und wieder löscht, zeigt sich nur am geänderten Ordner.
+   Übrig bleiben dürfen nur diese Treffer:
 
-   Halte den Cache des Testwerkzeugs aus dem Repo: `vendor/bin/paratest` mit
-   `--cache-directory="$(mktemp -d)"`, pytest mit `PYTHONDONTWRITEBYTECODE=1` und `-p no:cacheprovider`.
-   `php artisan test --parallel` macht das selbst, ausser `phpunit.xml` setzt
-   `cacheDirectory`. Dann gib die Option auch dort mit.
+   - Ordner und Dateien je Prozess, mit der Kennung des Prozesses im Namen
+   - eine Datei hinter einer Dateisperre, wenn jeder Zugriff im Code die Sperre nimmt
+   - ein Log, in das alle nur anhängen
+   - der Cache des Testwerkzeugs, bei Vitest `node_modules/.vite` und `node_modules/.vitest-cache`
+   - der Elternordner eines erlaubten Treffers, wenn kein Test direkt darin eine andere Datei
+     anlegt oder löscht. Prüf das im Code.
+
+   Jeden anderen Treffer trennst du und misst neu. Filtere nicht mit `-type f`: Eine Datei, die
+   ein Test anlegt und wieder löscht, zeigt sich nur am geänderten Ordner.
+
+   Für eine kürzere Ausgabe halte den Cache aus dem Repo: `vendor/bin/paratest` mit
+   `--cache-directory="$(mktemp -d)"`, pytest mit `PYTHONDONTWRITEBYTECODE=1` und
+   `-p no:cacheprovider`. Diese Zusätze gelten nur für die Messung in der Shell. Schreib sie
+   nicht in `test_command`: Das Gate startet den Befehl ohne Shell.
 
    Die Messung sieht nicht: Dateien ausserhalb des Repos (zum Beispiel `/tmp`), Ports, Redis,
    und welcher Prozess eine Datei angefasst hat. Dafür bleibt die Suche.
