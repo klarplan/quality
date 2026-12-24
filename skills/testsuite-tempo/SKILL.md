@@ -32,12 +32,12 @@ Stand direkt nacheinander. Bewahre die JUnit-Datei auf: Sie ist die Testliste f�
 Die langsamste Klasse einzeln entscheidet den unklaren Fall. Braucht sie 30 s Wanduhr und
 1 s CPU, wartet sie.
 
-| Werkzeug | Langsamste Tests                       | Parallel                                                                                                   | Ein Test, ein Prozess                |
-| -------- | -------------------------------------- | ---------------------------------------------------------------------------------------------------------- | ------------------------------------ |
-| PHPUnit  | `--log-junit=<datei>`, Attribut `time` | `php artisan test --parallel --processes=<n>` oder `vendor/bin/paratest -p<n>` (Paket `brianium/paratest`) | `vendor/bin/phpunit --filter <name>` |
-| Pest     | `--profile`                            | `--parallel --processes=<n>`                                                                               | `--filter <name>`                    |
-| Vitest   | `--reporter=json --outputFile=<datei>` | Standard, Grenze mit `--maxWorkers=<n>`                                                                    | `vitest run <datei> -t <name>`       |
-| pytest   | `--durations=30`                       | `-n <n>` (Paket `pytest-xdist`)                                                                            | `pytest <datei>::<test> -n 0`        |
+| Werkzeug | Langsamste Tests                       | Parallel                                                                                                            | Ein Test, ein Prozess                |
+| -------- | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------- | ------------------------------------ |
+| PHPUnit  | `--log-junit=<datei>`, Attribut `time` | `php artisan test --parallel --processes=<n>` (Paket `brianium/paratest`), ohne Laravel `vendor/bin/paratest -p<n>` | `vendor/bin/phpunit --filter <name>` |
+| Pest     | `--profile`                            | `--parallel --processes=<n>`                                                                                        | `--filter <name>`                    |
+| Vitest   | `--reporter=json --outputFile=<datei>` | Standard, Grenze mit `--maxWorkers=<n>`                                                                             | `vitest run <datei> -t <name>`       |
+| pytest   | `--durations=30`                       | `-n <n>` (Paket `pytest-xdist`)                                                                                     | `pytest <datei>::<test> -n 0`        |
 
 ## 2. Ursachen beheben
 
@@ -49,6 +49,11 @@ Behebe nur, was die Messung zeigt. Ändere keine Assertion. Miss nach jeder Änd
   Namensauflösung und Wiederholung. Verbiete echte Anfragen für die ganze Suite:
   `Http::preventStrayRequests()` in `tests/TestCase.php`, `pytest-socket`, in Vitest ein
   `fetch`, das wirft.
+  Prüf danach die Assertions, die Anfragen zählen oder ausschliessen. Laravel zeichnet eine
+  verbotene Anfrage nicht auf: `assertNothingSent` und `assertSentCount` bleiben grün, wenn
+  der Code die Ausnahme abfängt. Zeichne sie in `TestCase` auf (`Http::globalMiddleware` mit
+  `Http::recordRequestResponsePair`) oder fake alle Ziele. Beweise es mit einer Mutation:
+  Bau den Fehler ein, den der Test verhindern soll. Er muss rot werden.
 - **Echte Pausen.** Backoff, Drosselung, `sleep`, feste Timer. Nimm eine gefälschte Uhr oder
   setz die Konstante im Test herunter.
 - **Sperren.** Eine offene Transaktion lässt den nächsten Zugriff bis zum Timeout warten.
@@ -71,7 +76,8 @@ etwas, lass den Lauf seriell und sag es.
    der Lockdatei, dass sich kein anderes Paket ändert.
 2. **Geteiltes suchen.** Feste Pfade in `storage/`, `/tmp` oder `resources/`, erzeugte
    Schlüssel, Ports, Redis, Prozesslisten, eine Datenbank ausserhalb des Speichers. Gib
-   jedem Prozess eigenes (`TEST_TOKEN`, Prozess-ID) oder nimm eine Dateisperre.
+   jedem Prozess eigenes (Prozess-ID, bei paratest `TEST_TOKEN`, bei
+   pytest-xdist `PYTEST_XDIST_WORKER`) oder nimm eine Dateisperre.
 3. **Prozesszahl messen.** Miss seriell und mehrere Zahlen, je zweimal. Nimm die kleinste,
    die höchstens 10 % langsamer ist als die beste. Bleib höchstens bei der Kernzahl des kleinsten Runners,
    der denselben Befehl ausführt. Teilen sich mehrere Projekte
@@ -102,6 +108,8 @@ den Befehl, die Messung und den Wortlaut beider Trailer vor. Erst nach seinem OK
 `Quality-Exception(<regel>): <Grund>` in den Commit. Der Hook sperrt
 `quality.yml` für dich: Du bereitest den Patch vor, der Mensch wendet ihn an, du committest
 mit den freigegebenen Trailern.
+
+Ändert sich nach den zehn Läufen die Testumgebung, zum Beispiel `TestCase.php`, zählst du neu.
 
 ## 5. Festhalten
 
