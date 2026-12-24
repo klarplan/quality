@@ -89,11 +89,15 @@ etwas, lass den Lauf seriell und sag es.
    find . -newer "$marke" -not -path '*/.git/*'
    ```
 
-   Übrig bleiben dürfen nur Ordner je Prozess und ein Log, in das alle nur anhängen. Jeden
-   anderen Treffer trennst du und misst neu. Filtere nicht mit `-type f`: Eine Datei, die ein
-   Test anlegt und wieder löscht, zeigt sich nur am geänderten Ordner. Halte den Cache des
-   Testwerkzeugs aus dem Repo: `vendor/bin/paratest` mit `--cache-directory="$(mktemp -d)"`,
-   pytest mit `-p no:cacheprovider`. `php artisan test --parallel` macht das selbst.
+   Übrig bleiben dürfen nur Ordner je Prozess, ihr Elternordner und ein Log, in das alle nur
+   anhängen. Prüf beim Elternordner im Code, dass kein Test direkt darin eine Datei anlegt
+   oder löscht. Jeden anderen Treffer trennst du und misst neu. Filtere nicht mit `-type f`:
+   Eine Datei, die ein Test anlegt und wieder löscht, zeigt sich nur am geänderten Ordner.
+
+   Halte den Cache des Testwerkzeugs aus dem Repo: `vendor/bin/paratest` mit
+   `--cache-directory="$(mktemp -d)"`, pytest mit `PYTHONDONTWRITEBYTECODE=1` und `-p no:cacheprovider`.
+   `php artisan test --parallel` macht das selbst, ausser `phpunit.xml` setzt
+   `cacheDirectory`. Dann gib die Option auch dort mit.
 
    Die Messung sieht nicht: Dateien ausserhalb des Repos (zum Beispiel `/tmp`), Ports, Redis,
    und welcher Prozess eine Datei angefasst hat. Dafür bleibt die Suche.
@@ -116,7 +120,7 @@ einem grünen Gate voraus.
 **Lokal, bevor du nach dem OK fragst:**
 
 - [ ] Die Messung der angefassten Dateien (Schritt 3, Punkt 2) am Stand, den du umstellst.
-      Ihre Ausgabe zeigt nur Ordner je Prozess und das Log.
+      Ihre Ausgabe zeigt nur, was dort erlaubt ist.
 - [ ] Zehn grüne Läufe hintereinander, davon drei unter erzeugter Last. Ein roter Lauf setzt
       die Zählung auf null, und du suchst seine Ursache. Zehn grüne Läufe beweisen nicht, dass
       es keine Kollision gibt.
