@@ -164,6 +164,21 @@ test('in einer Koordinations-Session hält sich der Hook heraus', () => {
   }
 })
 
+test('in einer Manager-Session hält sich der Hook heraus', () => {
+  const dir = projekt()
+  try {
+    writeFileSync(
+      join(dir, 'WORKER.md'),
+      '# Manager-Instruktionen\n\nDu führst das Projekt im Board.\n',
+    )
+    const { code, stderr } = stopHook(dir)
+
+    assert.equal(code, 0, stderr)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('in einer Worker-Session prüft der Hook weiterhin', () => {
   const dir = projekt()
   try {

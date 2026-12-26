@@ -26,7 +26,7 @@ Eine Kopie gehört zur quality-Version im Lockfile des Repos. Eine Änderung hie
 ### Verträge mit agent-desk
 
 - **Gate:** Das Board ruft `quality gate` auf und setzt `CC_INTEGRATION_BASE`. Exit 0 heisst grün. Beleg: `lib/gate.mjs`, `bin/gate.test.mjs`; in agent-desk `cc/launcher.py`.
-- **Stop-Hook:** Er erkennt die Session des Managers an der ersten Zeile der `WORKER.md`. Den Text schreibt agent-desk (`templates/koordination.md`, `templates/regie.md`). Ändert eine Seite die Zeile, muss die andere nachziehen. Beleg: `koordinationsSession()` in `hooks/stop-gate.mjs`.
+- **Stop-Hook:** Er erkennt die Session des Managers an der ersten Zeile der `WORKER.md`. Den Text schreibt agent-desk (`templates/koordination.md`, `templates/regie.md`): `# Manager-Instruktionen`, in älteren Dateien `# Koordinations-Instruktionen`. Ändert eine Seite die Zeile, muss die andere nachziehen. Beleg: `koordinationsSession()` in `hooks/stop-gate.mjs`.
 - **Deploy-Runner:** `ziele.conf` und `repo-ziele.conf` liegen in agent-desk unter `doc/deploy-runner/`. Das Format bestimmt `runner/deploy/schluessel-lib.sh`. Beleg: Kopf dieser Datei.
 - **Deploy-Standard:** Die neun Stufen und vier Befehle folgen `doc/deploy-standard.md` in agent-desk. Beleg: `deploy/README.md`.
 
@@ -69,7 +69,7 @@ Eine Kopie gehört zur quality-Version im Lockfile des Repos. Eine Änderung hie
 
 - **Keine Adresse, kein Login und kein Host-Key eines echten Ziels.** Das Repo ist öffentlich. Beleg: `lib/runner-deploy-ziele.test.mjs`, `lib/deploy-vorlagen.test.mjs`.
 - **Kein Versions-Commit von Hand.** Nur `scripts/release.mjs` hebt die Version, und nur auf grünem `main`. Beleg: `lib/release.test.mjs`; README, «Release von quality».
-- **Kein Umgehen des Gates:** keine Suppression, kein stillgelegter oder gelöschter Test, keine grössere Baseline. Den Trailer `Quality-Exception(<regel>)` gibt ein Mensch frei. Beleg: `guards/tamper.test.mjs`, `guards/tamper-trailer.test.mjs`, `skills/quality-workflow/SKILL.md`.
+- **Kein Umgehen des Gates:** keine Suppression, kein stillgelegter oder gelöschter Test, keine grössere Baseline. Ein Agent setzt den Trailer `Quality-Exception(<regel>)` nie von sich aus, er braucht Renés OK. In Projekten mit Manager darf dieser `test.deleted` und `test.assertions-removed` freigeben, wenn Renés freigegebener Plan die Funktion entfernt und der Manager die Liste der entfernten Tests selbst gegen den Plan geprüft hat. Beleg: `guards/tamper.test.mjs`, `guards/tamper-trailer.test.mjs`, `skills/quality-workflow/SKILL.md`; René, 23.12.2026 (agent-desk `templates/regie.md`).
 - **Kein `tmpDir` und kein `level` in `configs/phpstan/base.neon`.** Das Level kommt aus `quality.yml`. Beleg: `configs/configs.test.mjs`.
 - **Keine Rückfrage, kein `ssh -t`, kein `ssh-keyscan` und keine Host-Key-Option in `deploy/`.** Beleg: `lib/deploy-vorlagen.test.mjs`.
 - **Keine Datei aus `security-audit/` in der Verteilung.** Beleg: `lib/distribution.test.mjs`.
