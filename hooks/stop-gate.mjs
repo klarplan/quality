@@ -104,9 +104,17 @@ function integrationLaeuft(root) {
 }
 
 /**
- * Ist das eine Koordinations-Session von agent-desk? Sie ändert keinen Code,
- * sie integriert nur, und das Gate von `cc --integrieren` prüft dort selbst.
- * Erkennbar ist sie nur an ihrer Instruktionsdatei im Haupt-Checkout.
+ * Die erste Zeile der `WORKER.md` in der Session des Managers. agent-desk
+ * schreibt seit dem 25.12.2026 «Manager». Die alte Überschrift bleibt, weil
+ * bestehende Dateien sie noch tragen.
+ */
+const MANAGER_UEBERSCHRIFTEN = ['# Manager-Instruktionen', '# Koordinations-Instruktionen']
+
+/**
+ * Ist das die Manager-Session von agent-desk, früher Koordinations-Session? Sie
+ * ändert keinen Code, sie integriert nur, und das Gate von `cc --integrieren`
+ * prüft dort selbst. Erkennbar ist sie nur an ihrer Instruktionsdatei im
+ * Haupt-Checkout.
  *
  * @param {string} root
  * @returns {boolean}
@@ -114,7 +122,8 @@ function integrationLaeuft(root) {
 function koordinationsSession(root) {
   const top = gitOrNull(root, ['rev-parse', '--show-toplevel']) ?? root
   try {
-    return readFileSync(join(top, 'WORKER.md'), 'utf8').startsWith('# Koordinations-Instruktionen')
+    const text = readFileSync(join(top, 'WORKER.md'), 'utf8')
+    return MANAGER_UEBERSCHRIFTEN.some((zeile) => text.startsWith(zeile))
   } catch {
     return false
   }
