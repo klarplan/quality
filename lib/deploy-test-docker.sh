@@ -19,7 +19,12 @@ printf '%s\n' "$*" >>"$F/docker.log"
 in_registry() { grep -rqxF "digest=$1" "$F/registry" 2>/dev/null; }
 
 # lokal_id <digest> — Image-ID ohne Präfix sha256:, wie im Fixture.
-lokal_id() { python3 -c 'import hashlib, sys; print(hashlib.sha256(("id:" + sys.argv[1]).encode()).hexdigest())' "$1"; }
+# sha256sum gibt es auf Ubuntu, shasum auf jedem macOS. python3 startet deutlich langsamer.
+lokal_id() {
+  local summe
+  if command -v sha256sum >/dev/null; then summe="$(printf 'id:%s' "$1" | sha256sum)"; else summe="$(printf 'id:%s' "$1" | shasum -a 256)"; fi
+  printf '%s\n' "${summe%% *}"
+}
 
 # lokal_neu <name> <digest> — legt das Image an oder gibt ihm einen weiteren Namen.
 lokal_neu() {
