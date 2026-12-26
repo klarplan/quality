@@ -7,8 +7,9 @@
  * über den fertigen Diff und ist damit die Wahrheit über Mergefähigkeit.
  *
  * Grundsatz: Keine Regel verbietet etwas endgültig. Jeder Treffer lässt sich
- * mit dem Commit-Trailer "Quality-Exception(<regel>): <grund>" durchwinken — den setzt
- * ein Mensch. Der legitime Fall bleibt möglich, aber sichtbar und bewusst.
+ * mit dem Commit-Trailer "Quality-Exception(<regel>): <grund>" durchwinken. Ein
+ * Agent setzt ihn nie von sich aus, er braucht eine Freigabe (README, «Wer die
+ * Ausnahme freigibt»). Der legitime Fall bleibt möglich, aber sichtbar und bewusst.
  */
 
 import { isDeepStrictEqual } from 'node:util'

@@ -773,8 +773,15 @@ Trailer und blockiert weiter.
 **Die Grenze ehrlich benannt:** Ein Agent kann diesen Trailer selbst setzen.
 Der Mechanismus macht Umgehung nicht unmöglich, sondern _unübersehbar_ — sie
 steht dann als Begründung in der Commit-Historie statt still im Code. Das ist
-der eigentliche Unterschied zu einem beiläufigen `@ts-ignore`. Die Regel, dass
-der Trailer Menschen vorbehalten ist, gehört ins Agent-Regelwerk.
+der eigentliche Unterschied zu einem beiläufigen `@ts-ignore`.
+
+**Wer die Ausnahme freigibt:** Ein Agent setzt den Trailer nie von sich aus. Er
+braucht das OK des Menschen. In Projekten mit einem Manager von agent-desk darf
+der Manager `test.deleted` und `test.assertions-removed` freigeben. Dafür gelten
+zwei Bedingungen: Der vom Menschen freigegebene Plan entfernt die Funktion, und
+der Manager hat die Liste der entfernten Tests selbst gegen den Plan geprüft.
+Der Check sieht nicht, wer freigegeben hat. Die Regel steht darum im Skill
+`quality-workflow`.
 
 ## Claude-Code-Plugin
 
@@ -829,11 +836,12 @@ PostToolUse-Hook weiter sofort.
 nur prüfend; die Meldung nennt `quality fix` als Reparaturweg. In zwei Lagen
 hält er sich ganz heraus. Die erste ist eine laufende Integration: ein offener
 Merge, Cherry-Pick, Revert oder Rebase. Dann gehören die uncommitteten Dateien
-nicht der Session. Die zweite ist eine Koordinations-Session von agent-desk,
-erkennbar an `WORKER.md` mit `# Koordinations-Instruktionen`. Sie integriert
-nur, und das Gate von `cc --integrieren` prüft dort selbst. Formatierte der
-Hook während dieses Gates, wertete agent-desk das Gate als rot, oder die
-Formatierung landete unbemerkt im Merge-Commit.
+nicht der Session. Die zweite ist die Manager-Session von agent-desk,
+erkennbar an der ersten Zeile der `WORKER.md`: `# Manager-Instruktionen`, in
+älteren Dateien `# Koordinations-Instruktionen`. Sie integriert nur, und das
+Gate von `cc --integrieren` prüft dort selbst. Formatierte der Hook während
+dieses Gates, wertete agent-desk das Gate als rot, oder die Formatierung landete
+unbemerkt im Merge-Commit.
 
 **Die Meldungen der Werkzeuge kommen vollständig beim Agenten an**, nicht nur
 die Information, dass etwas rot ist. „oxlint fehlgeschlagen" kann niemand

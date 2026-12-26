@@ -67,9 +67,15 @@ beim Push auf `main`.
   Linter- und Formatter-Konfiguration, CI-Workflows und Hook-Einstellungen
   ändert der Mensch, nicht du. `quality.yml` SCHÄRFEN darfst du dagegen,
   siehe unten.
-- **Den Ausnahme-Trailer setzt du nie selbst.** `Quality-Exception(<regel>):` ist
-  ausdrücklich Menschen vorbehalten. Der Trailer existiert, damit eine bewusste
-  Ausnahme sichtbar wird — wenn du ihn selbst setzt, ist er wertlos.
+- **Den Ausnahme-Trailer setzt du nie von dir aus.** `Quality-Exception(<regel>):`
+  braucht das OK des Menschen. Der Trailer existiert, damit eine bewusste
+  Ausnahme sichtbar wird — ohne Freigabe ist er wertlos.
+  In Projekten mit einem Manager von agent-desk darf der Manager zwei Regeln
+  freigeben: `test.deleted` und `test.assertions-removed`. Dafür gelten zwei
+  Bedingungen: Der vom Menschen freigegebene Plan entfernt die Funktion, und der
+  Manager hat die Liste der entfernten Tests selbst gegen den Plan geprüft.
+  Nenne ihm jeden Test und die Stelle im Plan. Jede andere Regel braucht das OK
+  des Menschen.
 - **Keine Abhängigkeit ohne Auftrag.** Neue Pakete brauchen eine Begründung
   und die Zustimmung des Menschen. Prüfe zuerst, ob das Projekt das Problem
   schon löst.
@@ -96,7 +102,7 @@ Drei Dinge dazu:
   vorgesehene Weg. Das Kommando kann konstruktionsbedingt nur schrumpfen.
 - **Du brauchst dafür keine Ausnahme.** Der Tamper-Check bewertet eine
   Baseline-Änderung nach ihrer Richtung: entfernt sie nur, ist sie kein Fund.
-  `Quality-Exception(<regel>):` bleibt trotzdem Menschen vorbehalten — du brauchst es
+  `Quality-Exception(<regel>):` setzt du trotzdem nie von dir aus — du brauchst es
   hier einfach nicht mehr.
 
 Meldet das Kommando eine unerfüllte Ausnahme AUSSERHALB der Baseline, steht sie
