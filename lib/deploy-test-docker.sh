@@ -4,6 +4,8 @@
 #   registry/<name>/<tag> digest=… und revision=… eines gebauten Image
 #                         (<name> ist der letzte Teil des Image-Namens)
 #   container/<dienst>    Digest, mit dem der Dienst zuletzt gestartet wurde
+#   dienste               je Dienst eine Zeile «<dienst> <image> <VAR oder -> [abhängigkeit…]»,
+#                         dieselben Dienste wie in compose.json
 #   health/<digest>       healthy | unhealthy | none (Standard healthy)
 #   lokal/<id>            ein lokales Image: je Zeile ein Name (<image>:<tag> oder <image>@<digest>).
 #                         <id> ist sha256 von «id:<digest>», ohne Präfix sha256:.
@@ -47,45 +49,63 @@ lokal_datei() {
 }
 
 # repo_von <name> — Name ohne :tag oder @digest.
-repo_von() { awk '{ n = $0; sub(/[:@][^\/]*$/, "", n); print n }' <<<"$1"; }
+repo_von() {
+  local letzter="${1##*/}"
+  printf '%s%s\n' "${1%"$letzter"}" "${letzter%%[:@]*}"
+}
 
-# stack <aktion> <envdatei> [dienst…] — wertet compose.json mit der env-Datei aus.
+# env_wert <envdatei> <VAR> — setzt WERT. Die letzte Zeile gilt. Fehlt die Variable
+# oder ist sie leer, endet der Aufruf wie docker compose mit Exit 1.
+env_wert() {
+  local z
+  WERT=""
+  while IFS= read -r z || [ -n "$z" ]; do
+    case "$z" in "$2="*) WERT="${z#*=}" ;; esac
+  done <"$1"
+  [ -n "$WERT" ] || { echo "required variable $2 is missing a value" >&2; exit 1; }
+}
+
+# dienst <name> — setzt IMAGE, VAR und DEPS aus der Tabelle. Exit 1, wenn es ihn nicht gibt.
+dienst() {
+  local name
+  while read -r name IMAGE VAR DEPS; do
+    [ "$name" != "$1" ] || return 0
+  done <"$F/dienste"
+  echo "no such service: $1" >&2
+  exit 1
+}
+
+# stack <aktion> <envdatei> [dienst…] — wertet den Stack mit der env-Datei aus.
 #   config   compose.json mit eingesetzten Werten
+#   deps     je Abhängigkeit der Dienste eine Zeile
 #   digests  je Dienst eine Zeile «<dienst> <image> <digest>»
-# Fehlt eine Variable, endet der Aufruf wie docker compose mit Exit 1.
+# Bash liest die Tabelle selbst. Ein python3 je Aufruf kostete ein Fünftel der CPU-Zeit
+# der Image-Tests.
 stack() {
-  python3 - "$@" <<'PY'
-import json, re, sys
-aktion, envdatei, dienste = sys.argv[1], sys.argv[2], sys.argv[3:]
-env = {}
-for z in open(envdatei, encoding="utf-8"):
-    z = z.rstrip("\n")
-    if "=" in z and not z.startswith("#"):
-        k, v = z.split("=", 1)
-        env[k] = v
-text = open("compose.json", encoding="utf-8").read()
-def wert(var):
-    v = env.get(var, "")
-    if not v:
-        sys.stderr.write(f"required variable {var} is missing a value\n")
-        sys.exit(1)
-    return v
-if aktion == "config":
-    print(re.sub(r"\$\{([A-Z_][A-Z0-9_]*)\}", lambda m: wert(m.group(1)), text))
-    sys.exit(0)
-services = json.loads(text)["services"]
-if aktion == "deps":
-    for name in dienste:
-        for d in services[name].get("depends_on", []):
-            print(d)
-    sys.exit(0)
-for name in dienste or services:
-    image = services[name]["image"]
-    m = re.fullmatch(r"(.*)@\$\{([A-Z_][A-Z0-9_]*)\}", image)
-    if not m:
-        continue
-    print(name, m.group(1), wert(m.group(2)))
-PY
+  local aktion="$1" envdatei="$2" text d name rest
+  shift 2
+  if [ "$aktion" = config ]; then
+    text="$(<compose.json)"
+    while [[ $text =~ \$\{([A-Z_][A-Z0-9_]*)\} ]]; do
+      name="${BASH_REMATCH[1]}"
+      env_wert "$envdatei" "$name"
+      text="${text//"\${$name}"/$WERT}"
+    done
+    printf '%s\n' "$text"
+    return
+  fi
+  if [ $# = 0 ]; then
+    while read -r name rest; do set -- "$@" "$name"; done <"$F/dienste"
+  fi
+  for name in "$@"; do
+    dienst "$name"
+    if [ "$aktion" = deps ]; then
+      for d in $DEPS; do printf '%s\n' "$d"; done
+    elif [ "$VAR" != - ]; then
+      env_wert "$envdatei" "$VAR"
+      printf '%s %s %s\n' "$name" "$IMAGE" "$WERT"
+    fi
+  done
 }
 
 if [ "$1" = compose ]; then
@@ -213,9 +233,9 @@ case "$1" in
       exit 0
     fi
     d="$(cat "$F/container/$2")"
-    image="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["services"][sys.argv[2]]["image"].split("@")[0])' "$FAKE_STACK/compose.json" "$2")"
+    dienst "$2"
     h="$(cat "$F/health/$d" 2>/dev/null || echo healthy)"
     if [ "$h" = none ]; then health=""; else health=",\"Health\":{\"Status\":\"$h\"}"; fi
-    printf '[{"Config":{"Image":"%s@%s"},"State":{"Status":"running"%s}}]\n' "$image" "$d" "$health" ;;
+    printf '[{"Config":{"Image":"%s@%s"},"State":{"Status":"running"%s}}]\n' "$IMAGE" "$d" "$health" ;;
   *) echo "fake docker: $1 unbekannt" >&2; exit 1 ;;
 esac
