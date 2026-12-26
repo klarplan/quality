@@ -1,0 +1,13 @@
+# Belege und Ablageorte nach dem Repo-Standard (agent-desk, doc/repo-standard.md).
+# Keine Geheimnisse und keine Adressen in diese Datei: Das Repo ist öffentlich.
+
+[logs]
+# quality ist ein Paket ohne eigenen Server. `quality` selbst schreibt nur nach stdout und stderr.
+# Beleg: .github/workflows/quality.yml; INTEGRATION_LOGS in cc/board/queries.py (agent-desk);
+# geschuetzt() in deploy/gemeinsam/ziel.sh; logger -t deploy-runner in runner/deploy/runner-loop.sh.
+ort = "CI: Läufe des Workflows «Quality» auf GitHub Actions. Board-Gate: ~/.cc/logs/integration/<task-id>.log am Board-Rechner. Runner-VMs: Journal, beim Deploy-Runner journalctl -u deploy-runner -u deploy-runner-rollback. Umschalten und Rollback der Deploy-Bibliothek: .deploy/log/ auf dem Ziel des jeweiligen Repos"
+# Beleg: GitHub-API actions/permissions/artifact-and-log-retention (days = 90), gelesen am 26.12.2026;
+# rotiere_logs() in cc/selfupdate.py (agent-desk) nimmt nur ~/.cc/logs/*.log, nicht den Ordner integration/;
+# SystemMaxUse in runner/provision.sh und runner/deploy/provision.sh, auf dem Deploy-Runner am 26.12.2026 gelesen.
+# Kein Code in deploy/ löscht Dateien aus .deploy/log/.
+rotation = "GitHub löscht Logs nach 90 Tagen. Journal der Runner-VMs: höchstens 500 MB. ~/.cc/logs/integration/ und .deploy/log/ haben keine Rotation"
