@@ -35,7 +35,13 @@ und blockiert den Abschluss, solange etwas rot ist. Läuft es dreimal
 erfolglos, wird es durchgelassen — dann berichte dem Menschen, was rot bleibt,
 statt es zu verschweigen.
 
-**5. Vor dem Commit: `quality task --base main` und `/code-review` auf den Diff.**
+**5. Wenn die Arbeit fertig ist: einmal `quality task --base main` und `/code-review` auf den Diff.**
+`quality task` enthält die ganze Testsuite. Fahr sie darum nicht zusätzlich, auch
+nicht mit dem Testbefehl des Projekts. Beim Implementieren und nach Fixes am
+fertigen Stand genügen die betroffenen Tests, vor `main` fährt das Gate wieder alle.
+In einer Session von agent-desk gilt zuerst die Regel «Ganzer Testlauf» in der
+`WORKER.md`: Dort steht, wie der Lauf startet und was direkt vor der Anmeldung läuft.
+
 Das Review läuft in einem eigenen Kontext, weil du auf deine eigene Arbeit
 systematisch blind bist.
 
@@ -157,6 +163,6 @@ echten Exit-Code weiter. Gemessen mit ddev v1.25.3.
 | -------------------------- | ----------------------------------------------------------------------- |
 | `quality fix`              | läuft automatisch nach jedem Edit                                       |
 | `quality fast`             | vor Task-Abschluss (läuft automatisch)                                  |
-| `quality task --base main` | vor dem Commit, inklusive Tests; `--base` im Worktree                   |
+| `quality task --base main` | einmal am fertigen Stand, mit ganzer Suite; `--base` im Worktree        |
 | `quality tamper`           | zeigt, was am aktuellen Stand ein Gate umgehen würde                    |
 | `quality prune`            | entfernt tote Einträge aus der PHPStan-Baseline (`--dry-run` zeigt nur) |
