@@ -38,7 +38,9 @@ statt es zu verschweigen.
 **5. Wenn die Arbeit fertig ist: einmal `quality task --base main` und `/code-review` auf den Diff.**
 `quality task` enthält die ganze Testsuite. Fahr sie darum nicht zusätzlich, auch
 nicht mit dem Testbefehl des Projekts. Beim Implementieren und nach Fixes am
-fertigen Stand genügen die betroffenen Tests, vor `main` fährt das Gate wieder alle.
+fertigen Stand genügen die betroffenen Tests, wenn das Gate vor `main` wieder alle
+fährt. Fährt das Gate des Projekts nicht die ganze Suite oder hat das Projekt keines,
+läuft nach dem letzten Fix nochmals ein ganzer Testlauf.
 In einer Session von agent-desk gilt zuerst die Regel «Ganzer Testlauf» in der
 `WORKER.md`: Dort steht, wie der Lauf startet und was direkt vor der Anmeldung läuft.
 
