@@ -35,7 +35,22 @@ und blockiert den Abschluss, solange etwas rot ist. Läuft es dreimal
 erfolglos, wird es durchgelassen — dann berichte dem Menschen, was rot bleibt,
 statt es zu verschweigen.
 
-**5. Vor dem Commit: `quality task --base main` und `/code-review` auf den Diff.**
+**5. Wenn die Arbeit fertig ist: einmal `quality task --base main` und `/code-review` auf den Diff.**
+`quality task` enthält die Testsuite jeder Komponente. Fahr sie darum nicht
+zusätzlich, auch nicht mit dem Testbefehl des Projekts. Tests, die der Lauf
+überspringt oder nicht kennt (zum Beispiel Tests von Deploy-Skripten), startest du
+einmal separat.
+
+Beim Implementieren und nach Fixes am fertigen Stand genügen die betroffenen Tests,
+wenn das Gate vor `main` wieder alle fährt. Fährt das Gate des Projekts nicht die
+ganze Suite oder hat das Projekt keines, läuft nach dem letzten Fix nochmals ein
+ganzer Testlauf. Nach jedem Fix läuft auch der statische Teil neu, bis er grün ist:
+`quality task --only fmt,lint,types,tamper --base main`. `quality fast` sieht einen
+committeten Fix nicht.
+
+In einer Session von agent-desk gilt zuerst die Regel «Ganzer Testlauf» in der
+`WORKER.md`: Dort steht, wie der Lauf startet und was direkt vor der Anmeldung läuft.
+
 Das Review läuft in einem eigenen Kontext, weil du auf deine eigene Arbeit
 systematisch blind bist.
 
@@ -157,6 +172,6 @@ echten Exit-Code weiter. Gemessen mit ddev v1.25.3.
 | -------------------------- | ----------------------------------------------------------------------- |
 | `quality fix`              | läuft automatisch nach jedem Edit                                       |
 | `quality fast`             | vor Task-Abschluss (läuft automatisch)                                  |
-| `quality task --base main` | vor dem Commit, inklusive Tests; `--base` im Worktree                   |
+| `quality task --base main` | einmal am fertigen Stand, mit ganzer Suite; `--base` im Worktree        |
 | `quality tamper`           | zeigt, was am aktuellen Stand ein Gate umgehen würde                    |
 | `quality prune`            | entfernt tote Einträge aus der PHPStan-Baseline (`--dry-run` zeigt nur) |

@@ -178,7 +178,7 @@ Schärfe der Regeln, das Level den heute erreichten Stand.
 | --------------- | ---------------------------------------------------------- | ----------------------------------------- |
 | `quality fix`   | Formatierung + Linter auf geänderte Dateien                | Editor-Hook nach jedem Edit               |
 | `quality fast`  | zusätzlich Typprüfung                                      | Task-Abschluss, pre-commit (Ziel: < 30 s) |
-| `quality task`  | alles ausser Build, inklusive Tests; ändert nichts am Code | vor dem Commit                            |
+| `quality task`  | alles ausser Build, inklusive Tests; ändert nichts am Code | einmal am fertigen Stand                  |
 | `quality full`  | zusätzlich Build                                           | CI                                        |
 | `quality audit` | Bestandsaufnahme, ändert nichts                            | vor dem Onboarding, danach periodisch     |
 | `quality prune` | schrumpft die PHPStan-Baseline                             | wenn PHPStan `ignore.unmatched` meldet    |

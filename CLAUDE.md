@@ -14,7 +14,7 @@ npm ci                                        # einmal je Worktree, sonst fehlen
 npm test                                      # alle Tests
 node --test lib/gate.test.mjs                 # eine Testdatei
 node bin/quality fix                          # Format und Linter der geänderten Dateien
-node bin/quality task --base origin/main      # vor dem Commit
+node bin/quality task --base origin/main      # einmal am fertigen Stand, mit allen Tests
 node bin/quality gate --build --secrets       # Gate wie im Board
 node scripts/release.mjs <x.y.z>              # Versions-Commit, nur auf grünem main
 ```
