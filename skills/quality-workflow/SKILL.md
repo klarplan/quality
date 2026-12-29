@@ -42,11 +42,12 @@ zusätzlich, auch nicht mit dem Testbefehl des Projekts. Tests, die der Lauf
 einmal separat.
 
 Beim Implementieren und nach Fixes am fertigen Stand genügen die betroffenen Tests,
-wenn das Gate vor `main` wieder alle fährt. Fährt das Gate des Projekts nicht die
-ganze Suite oder hat das Projekt keines, läuft nach dem letzten Fix nochmals ein
-ganzer Testlauf. Nach jedem Fix läuft auch der statische Teil neu, bis er grün ist:
-`quality task --only fmt,lint,types,tamper --base main`. `quality fast` sieht einen
-committeten Fix nicht.
+wenn das Gate vor `main` wieder alle fährt. In einem Projekt von agent-desk mit
+`gate_nach_merge` genügt auch das volle Gate gleich nach dem Merge. Fährt das Gate
+des Projekts nicht die ganze Suite oder hat das Projekt keines, läuft nach dem
+letzten Fix nochmals ein ganzer Testlauf. Nach jedem Fix läuft auch der statische
+Teil neu, bis er grün ist: `quality task --only fmt,lint,types,tamper --base main`.
+`quality fast` sieht einen committeten Fix nicht.
 
 In einer Session von agent-desk gilt zuerst die Regel «Ganzer Testlauf» in der
 `WORKER.md`: Dort steht, wie der Lauf startet und was direkt vor der Anmeldung läuft.
